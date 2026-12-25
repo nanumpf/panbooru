@@ -265,36 +265,55 @@ void ItemService::cachedTagCategories(const QStringList &names, Reply reply)
 
 void ItemService::removeFavorite(const QString &itemId, Reply reply)
 {
+    removeFavorites({itemId}, std::move(reply));
+}
+
+void ItemService::removeFavorites(const QStringList &itemIds, Reply reply)
+{
     if (refuseWrite(reply))
         return;
-    auto removed = std::make_shared<bool>(false);
-    auto paths = std::make_shared<QStringList>();
-    auto remoteId = std::make_shared<QString>();
+    struct Out {
+        QStringList itemIds;
+        QStringList remoteIds; ///< Post key of each of `itemIds`.
+        QStringList paths;
+    };
+    auto out = std::make_shared<Out>();
     const bool safe = backend().safeMode();
     backend().db().run(
-        [itemId, removed, paths, remoteId, safe](QSqlDatabase &db) {
-            if (safe && !isSafeItem(db, itemId))
-                return; // not visible here: reads as not a favorite
-            QSqlQuery q(db);
-            if (run(db, QStringLiteral("select source, remote_id from saved_items where id = ?"),
-                    {itemId}, &q) &&
-                q.next())
-                *remoteId = core::PostKey{q.value(0).toString(), q.value(1).toString()}.toString();
-            q.finish();
-            *removed = removeMemberships(db, {{itemId, QStringLiteral("favorite"), {}}},
-                                         QDateTime::currentMSecsSinceEpoch(), paths.get());
+        [itemIds, out, safe](QSqlDatabase &db) {
+            QList<MembershipRemoval> removals;
+            for (const QString &id : itemIds)
+                if (!safe || isSafeItem(db, id)) // not visible here: reads as not a favorite
+                    removals.append({id, QStringLiteral("favorite"), {}});
+            if (removals.isEmpty())
+                return;
+            removeMemberships(db, removals, QDateTime::currentMSecsSinceEpoch(), &out->paths,
+                              &out->itemIds);
+            for (const QString &id : std::as_const(out->itemIds)) {
+                QSqlQuery q(db);
+                QString key;
+                if (run(db, QStringLiteral("select source, remote_id from saved_items where id = ?"),
+                        {id}, &q) &&
+                    q.next())
+                    key = core::PostKey{q.value(0).toString(), q.value(1).toString()}.toString();
+                out->remoteIds.append(key);
+            }
         },
         this,
-        [this, itemId, removed, paths, remoteId, reply] {
-            releaseFiles(backend().paths().root, *paths);
-            if (!*removed) {
+        [this, out, reply] {
+            releaseFiles(backend().paths().root, out->paths);
+            if (out->itemIds.isEmpty()) {
                 reply(Result::notFound(QStringLiteral("Favorite was not found")));
                 return;
             }
-            emit backend().delta({LibraryDelta::Kind::FavoriteRemoved, itemId, *remoteId, {}});
+            for (qsizetype i = 0; i < out->itemIds.size(); ++i)
+                emit backend().delta({LibraryDelta::Kind::FavoriteRemoved, out->itemIds.at(i),
+                                      out->remoteIds.at(i), {}});
             emit backend().changed(QStringLiteral("favorites"));
             emit backend().changed(QStringLiteral("items"));
-            reply(Result::success(QJsonObject{{QStringLiteral("removed"), true}}));
+            reply(Result::success(
+                QJsonObject{{QStringLiteral("removed"), true},
+                            {QStringLiteral("itemIds"), QJsonArray::fromStringList(out->itemIds)}}));
         });
 }
 

@@ -11,8 +11,10 @@ set(PANBOORU_QT_COMPONENTS Core Gui Qml Quick QuickControls2 Network Multimedia 
 if(NOT ANDROID)
     list(APPEND PANBOORU_QT_COMPONENTS Test)
 endif()
-find_package(Qt6 6.8 REQUIRED COMPONENTS ${PANBOORU_QT_COMPONENTS})
-qt_standard_project_setup(REQUIRES 6.8)
+# 6.12: before it, text from an input method or on-screen keyboard does not reach the search field
+# (no TextEdit.textEdited), and 6.8 cannot load the pages at all. CI builds with 6.12.0.
+find_package(Qt6 6.12 REQUIRED COMPONENTS ${PANBOORU_QT_COMPONENTS})
+qt_standard_project_setup(REQUIRES 6.12)
 
 # Warnings for every target. PANBOORU_WERROR (on in the dev preset) turns them into errors.
 option(PANBOORU_WERROR "Treat compiler warnings as errors" OFF)

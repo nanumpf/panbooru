@@ -4,7 +4,9 @@
 #include "backend/jobs/collectionimportservice.h"
 #include "backend/jobs/exportservice.h"
 #include "backend/jobs/zipwriter.h"
+#include "backend/library/safesql.h"
 #include "backendtestutil.h"
+#include "jobsfakes.h"
 #include "safemodefixture.h"
 #include "svccall.h"
 
@@ -41,6 +43,32 @@ QStringList labels(const QList<Item> &items)
         out.append(label(it));
     out.sort();
     return out;
+}
+
+/// Gelbooru answering every search with `posts` (id and rating); one that asks for General posts
+/// only gets those.
+void answerSearches(Backend &b, const QList<std::pair<QString, QString>> &posts)
+{
+    auto fake = std::make_unique<FakeFetcher>();
+    fake->handler = [posts](const QUrlQuery &q) -> std::optional<QByteArray> {
+        const bool generalOnly =
+            q.queryItemValue("tags", QUrl::FullyDecoded).split(' ').contains("rating:general");
+        QJsonArray list;
+        for (const auto &[id, rating] : posts) {
+            if (generalOnly && rating != "general")
+                continue;
+            QJsonObject p = jobstest::gelbooruPost(1);
+            p.insert("id", id.toLongLong());
+            p.insert("md5", QString::fromLatin1(
+                                QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Md5).toHex()));
+            p.insert("file_url", QStringLiteral("https://img3.gelbooru.com/images/aa/bb/%1.png").arg(id));
+            p.insert("rating", rating);
+            list.append(p);
+        }
+        return QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", list.size()}}}, {"post", list}})
+            .toJson(QJsonDocument::Compact);
+    };
+    b.setFetcher(std::move(fake));
 }
 } // namespace
 
@@ -229,6 +257,88 @@ private slots:
 
         tb.backend->setSafeMode(false);
         QVERIFY(create(fromUnmarked).ok);
+    }
+
+    // G10: Explore's select all, then the heart, in a safe workspace: only the posts it shows are
+    // unfavorited (docs/SAFE-MODE-PLAN.md, rule 8 and "Removals ... only target visible items").
+    void wholeSearchUnfavoritesOnlyVisible()
+    {
+        TestBackend tb;
+        const Library L = buildLibrary(*tb.backend);
+        answerSearches(*tb.backend, {{L.g1.remoteId, "general"}, {L.e.remoteId, "explicit"}});
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "remove"}, {"destination", "favorite"},
+                                     {"source", "gelbooru"}, {"query", "shared_tag"}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        const auto favorite = [&](const Item &it) {
+            return scalar(*tb.backend, "select count(*) from favorites where item_id = ?", {it.id}).toInt();
+        };
+        QCOMPARE(favorite(L.g1), 0);
+        QCOMPARE(favorite(L.e), 1);
+    }
+
+    // G10: the import keeps the mode of the workspace it was queued in, also when it runs in
+    // another one, and does not trust the reply: neither its ratings nor that they are the stored
+    // ones. A rating typed in the query is replaced.
+    void wholeSearchRemovalKeepsItsSafeMode()
+    {
+        TestBackend tb;
+        const Library L = buildLibrary(*tb.backend);
+        auto fake = std::make_unique<FakeFetcher>();
+        auto *requests = fake.get();
+        // Ignores rating:general, and calls the explicit item `s` General.
+        fake->handler = [&](const QUrlQuery &) -> std::optional<QByteArray> {
+            QJsonArray list;
+            for (const auto &[id, rating] : QList<std::pair<QString, QString>>{
+                     {L.g1.remoteId, "general"}, {L.e.remoteId, "explicit"}, {L.s.remoteId, "general"}}) {
+                QJsonObject p = jobstest::gelbooruPost(1);
+                p.insert("id", id.toLongLong());
+                p.insert("rating", rating);
+                list.append(p);
+            }
+            return QJsonDocument(QJsonObject{{"@attributes", QJsonObject{{"count", 3}}}, {"post", list}})
+                .toJson(QJsonDocument::Compact);
+        };
+        tb.backend->setFetcher(std::move(fake));
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "remove"}, {"destination", "favorite"},
+                                     {"source", "gelbooru"}, {"query", "shared_tag rating:explicit"}});
+        tb.backend->setSafeMode(false); // before the first page is applied
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        QCOMPARE(requests->requests.first().queryItemValue("tags", QUrl::FullyDecoded),
+                 QString("shared_tag rating:general"));
+        const auto favorite = [&](const Item &it) {
+            return scalar(*tb.backend, "select count(*) from favorites where item_id = ?", {it.id}).toInt();
+        };
+        QCOMPARE(favorite(L.g1), 0);
+        QCOMPARE(favorite(L.e), 1);
+        QCOMPARE(favorite(L.s), 1);
+    }
+
+    // G10: the same for a whole Favorites search; its total does not count hidden posts either.
+    void localRemovalOnlyVisible()
+    {
+        TestBackend tb;
+        buildLibrary(*tb.backend);
+        const int hidden = scalar(*tb.backend, "select count(*) from favorites where not " +
+                                                   panbooru::backend::library::safeItemSql("favorites.item_id")).toInt();
+        const int all = scalar(*tb.backend, "select count(*) from favorites").toInt();
+        QVERIFY(hidden > 0 && hidden < all);
+        tb.backend->setSafeMode(true);
+        const Result r = svc::createImport(
+            *tb.backend, QJsonObject{{"operation", "remove"}, {"destination", "favorite"},
+                                     {"source", "favorites"}, {"query", ""}});
+        QVERIFY2(r.ok, qPrintable(r.message));
+        QTRY_COMPARE_WITH_TIMEOUT(scalar(*tb.backend, "select state from collection_imports").toString(),
+                                  QString("succeeded"), 10000);
+        QCOMPARE(scalar(*tb.backend, "select count(*) from favorites").toInt(), hidden);
+        QCOMPARE(scalar(*tb.backend, "select total from collection_imports").toInt(), all - hidden);
     }
 
     void removeImportedFavoritesOnlyVisible()

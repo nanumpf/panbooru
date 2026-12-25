@@ -26,6 +26,12 @@ Item {
     property bool blurred: false
     /// Horizontal offset of a trackpad swipe in progress (the viewer drives it).
     property real slideX: 0
+    /// A trackpad swipe holds the post: its wheel events are the viewer's until the fingers lift,
+    /// whatever keys go down meanwhile.
+    property bool swiping: false
+    onSwipingChanged: if (swiping) _swiped = true
+    /// The last scroll was a swipe: what momentum still comes is the swipe's.
+    property bool _swiped: false
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
     /// Phone layout: one tap (never the first of a double tap).
@@ -67,6 +73,9 @@ Item {
     onMediaBaseChanged: fetchAnimated()
     function fetchAnimated() {
         animatedFile = "";
+        // What came, or still comes, of the animation before says nothing about this one.
+        _animatedFor = "";
+        _animatedFailed = false;
         if (!animated || !mediaBase)
             return;
         const base = mediaBase;
@@ -94,7 +103,6 @@ Item {
             return;
         }
         _retrying = true;
-        _animatedFailed = false;
         fetchAnimated();
         Qt.callLater(function () { root._retrying = false; });
     }
@@ -347,7 +355,7 @@ Item {
         acceptedButtons: Qt.NoButton
         enabled: !root.mediaHidden
         onWheel: event => {
-            if (event.modifiers !== Qt.NoModifier) {
+            if (event.modifiers !== Qt.NoModifier && !root.swiping) {
                 event.accepted = false;
                 return;
             }
@@ -397,11 +405,15 @@ Item {
             enabled: zoomCtl.canPan && !(Shell.compact && zoomCtl.atBaseline)
             property real lastX: 0
             property real lastY: 0
+            // False for a finger taken over from the pinch: its press point is unknown (0, 0), so
+            // it pans from where it is first seen.
+            property bool placed: true
             // The controller follows the pointer, gives way past an edge, and on release lets
             // the image glide on or spring back (ZoomController, "Motion").
             onActiveChanged: {
                 lastX = 0;
                 lastY = 0;
+                placed = root.pressKnown(centroid);
                 if (active)
                     zoomCtl.dragBegin();
                 else
@@ -410,7 +422,9 @@ Item {
             onTranslationChanged: {
                 if (!active)
                     return;
-                zoomCtl.dragBy(translation.x - lastX, translation.y - lastY, Date.now());
+                if (placed)
+                    zoomCtl.dragBy(translation.x - lastX, translation.y - lastY, Date.now());
+                placed = true;
                 lastX = translation.x;
                 lastY = translation.y;
             }
@@ -432,7 +446,14 @@ Item {
         // Cmd (macOS) / Ctrl + wheel zooms.
         WheelHandler {
             acceptedModifiers: Qt.ControlModifier
-            onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
+            enabled: !root.swiping
+            onWheel: event => {
+                // The momentum after a swipe may begin with a ScrollBegin of its own.
+                if (event.phase === Qt.ScrollUpdate || event.phase === Qt.NoScrollPhase)
+                    root._swiped = false;
+                if (!root._swiped)
+                    zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y);
+            }
         }
     }
     // --- phone layout: taps and swipes, on every kind of post -------------------------------
@@ -441,6 +462,11 @@ Item {
         exclusiveSignals: TapHandler.SingleTap | TapHandler.DoubleTap
         onSingleTapped: eventPoint => root.tapped(eventPoint.position)
         onDoubleTapped: if (root.isVideo) root.fullscreenToggle()
+    }
+    /// Qt reports no press point (0, 0) for the finger that a pinch leaves on the screen when a drag
+    /// handler takes it over.
+    function pressKnown(centroid) {
+        return centroid.pressPosition.x !== 0 || centroid.pressPosition.y !== 0;
     }
     // Qt also sends hover handlers a mouse position for each touch, during it and with the frame
     // after it, and does not say so.
@@ -492,6 +518,7 @@ Item {
         enabled: Shell.compact && !root.mediaHidden
                  && (active || root.isVideo || root.blurred || zoomCtl.atBaseline)
         property point last
+        property bool placed: true // as in `drag`
         property bool following: false
         onActiveChanged: {
             if (!active) {
@@ -501,8 +528,10 @@ Item {
             following = true;
             finger.swiped = true;
             last = centroid.pressPosition;
+            placed = root.pressKnown(centroid);
             root.touchDrag(Qt.ScrollBegin, 0, 0);
-            follow();
+            if (placed) // else its position is not up to date yet either
+                follow();
         }
         // A second finger ends the drag too: only the finger's own lift-off is a release.
         onGrabChanged: (transition, eventPoint) => {
@@ -521,6 +550,11 @@ Item {
         onCentroidChanged: if (active) follow()
         function follow() {
             const p = centroid.position;
+            if (!placed) {
+                placed = true;
+                last = p;
+                return;
+            }
             if (p.x === last.x && p.y === last.y)
                 return;
             const dx = p.x - last.x, dy = p.y - last.y;

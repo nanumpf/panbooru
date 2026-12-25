@@ -3,6 +3,7 @@
 #include "postedwindow.h"
 #include "safemode.h"
 
+#include <QRandomGenerator>
 #include <QRegularExpression>
 
 #include <cmath>
@@ -199,7 +200,7 @@ QString mediaTag(const QStringList &media)
     if (animated && !images && !videos)
         return QStringLiteral("animated");
     if (!images)
-        return {};
+        return QStringLiteral("{animated ~ video}");
     QStringList parts;
     if (!videos)
         parts.append(QStringLiteral("-video"));
@@ -342,6 +343,12 @@ BlacklistIndicator blacklistIndicator(const ViewBlacklist &view, const QString &
     if (!out.leftOut.isEmpty() || !out.skipped.isEmpty())
         out.state = QStringLiteral("on");
     return out;
+}
+
+double newRandomSeed()
+{
+    // Same range as Math.floor(Math.random() * 10001).
+    return double(QRandomGenerator::global()->bounded(10001));
 }
 
 SearchFilters submittedFilters(const QVariantMap &requested, const SearchFilters &previous,

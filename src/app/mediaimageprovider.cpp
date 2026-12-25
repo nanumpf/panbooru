@@ -286,11 +286,16 @@ public:
     void cancel() override
     {
         m_flag->store(true);
-        if (m_request)
-            if (auto *svc = m_backend->service<DerivativeService>())
-                svc->cancel(m_request);
-        QMetaObject::invokeMethod(this, [this] { fail(QStringLiteral("cancelled")); },
-                                  Qt::QueuedConnection);
+        // Qt calls this on its reader thread; the service belongs to the GUI thread.
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                if (m_request)
+                    if (auto *svc = m_backend->service<DerivativeService>())
+                        svc->cancel(m_request);
+                fail(QStringLiteral("cancelled"));
+            },
+            Qt::QueuedConnection);
     }
 
 private:

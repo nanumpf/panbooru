@@ -72,13 +72,15 @@ TagMatch pickTagMatch(const QString &typed, const QString &typedCategory, bool s
     if (knownCategory(typedCategory)) {
         // A qualifier is added or removed, never swapped: `saber` may match `saber_(fate)`,
         // `saber_(fate)` only `saber`.
-        const QString base = withoutQualifier(typed);
-        const bool typedQualified = base != typed;
+        const QString lower = typed.toLower();
+        const QString base = withoutQualifier(lower);
+        const bool typedQualified = base != lower;
         const TagCandidate *only = nullptr;
         int found = 0;
         for (const TagCandidate &c : candidates) {
-            const bool related = typedQualified ? c.name == base
-                                                : c.name != typed && withoutQualifier(c.name) == base;
+            const QString name = c.name.toLower();
+            const bool related = typedQualified ? name == base
+                                                : name != lower && withoutQualifier(name) == base;
             if (related && c.category.compare(typedCategory, Qt::CaseInsensitive) == 0) {
                 only = &c;
                 ++found;
@@ -191,6 +193,18 @@ bool everyPostHas(const QString &query, const QSet<QString> &names)
                    return isMatchable(term) && names.contains(term.toLower());
                });
     });
+}
+
+QSet<QString> excludedTags(const QString &query)
+{
+    QSet<QString> out;
+    const auto items = parseQueryItems(query.toLower());
+    if (!items)
+        return out;
+    for (const QueryItem &item : *items)
+        if (item.terms.size() == 1 && item.terms.first().startsWith(u'-'))
+            out.insert(bareName(item.terms.first()));
+    return out;
 }
 
 } // namespace panbooru::core

@@ -9,7 +9,7 @@ using namespace panbooru::core;
 
 MultiFeed::MultiFeed(SourceController *source, const Config &config, QObject *parent)
     : QObject(parent), m_source(source), m_config(config),
-      m_merge(config.boorus, feedOrder(config.filters.sort))
+      m_merge(config.boorus, feedOrder(config.query, config.filters.sort))
 {
     for (const QString &id : config.boorus) {
         Booru booru;

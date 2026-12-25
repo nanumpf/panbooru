@@ -48,7 +48,11 @@ void NotesService::rememberHasNotes(const QString &remoteId, bool hasNotes)
 GelbooruClient *NotesService::clientFor(const QString &postKey) const
 {
     auto *source = backend().service<SourceService>();
-    return source ? source->clientFor(core::PostKey::parse(postKey).booru) : nullptr;
+    const QString booru = core::PostKey::parse(postKey).booru;
+    // `clientFor` alone doesn't know that a safe workspace asks no booru but Gelbooru.
+    if (!source || !source->unusableReason(booru, backend().safeMode()).isEmpty())
+        return nullptr;
+    return source->clientFor(booru);
 }
 
 std::optional<bool> NotesService::knownHasNotes(const QString &remoteId) const
@@ -66,15 +70,15 @@ void NotesService::notes(const QJsonObject &post, Reply reply)
     if (post.value(QStringLiteral("hasNotes")).isBool())
         hasNotes = post.value(QStringLiteral("hasNotes")).toBool();
 
-    const MediaRef ref = MediaRef::parse(post.value(QStringLiteral("mediaRef")).toString());
-    if (ref.kind == MediaRef::Kind::Item) {
-        savedNotes(ref.itemId, hasNotes, std::move(reply));
-        return;
-    }
-
     const QJsonValue idValue = post.value(QStringLiteral("id"));
     const QString remoteId =
         idValue.isDouble() ? QString::number(qint64(idValue.toDouble())) : idValue.toString();
+    const MediaRef ref = MediaRef::parse(post.value(QStringLiteral("mediaRef")).toString());
+    if (ref.kind == MediaRef::Kind::Item) {
+        savedNotes(ref.itemId, remoteId, hasNotes, std::move(reply));
+        return;
+    }
+
     if (remoteId.isEmpty()) {
         reply(Result::badRequest(QStringLiteral("The post has no id")));
         return;
@@ -104,7 +108,8 @@ void NotesService::notes(const QJsonObject &post, Reply reply)
     });
 }
 
-void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNotes, Reply reply)
+void NotesService::savedNotes(const QString &itemId, const QString &shownId,
+                              std::optional<bool> hasNotes, Reply reply)
 {
     struct Row {
         std::optional<QJsonArray> stored;
@@ -123,7 +128,7 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
             row->remoteId = library::postKeyOfItem(db, itemId);
         },
         this,
-        [this, itemId, hasNotes, row, reply] {
+        [this, itemId, shownId, hasNotes, row, reply] {
             if (row->hidden) {
                 reply(Result::notFound());
                 return;
@@ -137,11 +142,16 @@ void NotesService::savedNotes(const QString &itemId, std::optional<bool> hasNote
                 return;
             }
             if (!clientFor(row->remoteId)) {
-                // Its booru is gone or off: no notes for now, and none stored.
+                // Its booru is gone or off, or not asked in a safe workspace: no notes for now,
+                // and none stored.
                 reply(notesResult({}));
                 return;
             }
-            const std::optional<bool> known = hasNotes ? hasNotes : knownHasNotes(row->remoteId);
+            // The shown post may be another booru's copy of the file, whose `hasNotes` says nothing
+            // about the saved post's own notes.
+            const bool own = shownId == itemId || shownId == row->remoteId;
+            const std::optional<bool> known =
+                own && hasNotes ? hasNotes : knownHasNotes(row->remoteId);
             if (known == false) {
                 store(itemId, {});
                 reply(notesResult({}));

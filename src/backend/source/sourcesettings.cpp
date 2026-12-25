@@ -43,6 +43,15 @@ bool replaceCredentials(SecretStore &s, const BooruSecretKeys &keys, const Crede
     return false;
 }
 
+/// Reads keys again whose read was denied or found the keychain locked (it may prompt). The
+/// registry emits `changed` once they are in.
+void retryKeys(Backend &backend)
+{
+    backend.secrets().retryUnreadable();
+    if (auto *registry = backend.service<BooruRegistry>())
+        registry->watchPendingKeys();
+}
+
 Credentials storedIn(SecretStore &s, const BooruSecretKeys &keys)
 {
     return {s.get(keys.userId), s.get(keys.apiKey)};
@@ -68,8 +77,7 @@ void SourceService::settings(Reply reply)
 
 void SourceService::settingsOn(const QString &booru, Reply reply)
 {
-    // Opening Settings retries a keychain read that was denied or cancelled (it may prompt).
-    backend().secrets().retryUnreadable();
+    retryKeys(backend());
     reply(Result::success(settingsJson(booru)));
 }
 
@@ -134,12 +142,24 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
                                        const QString &rawApiKey, Reply reply)
 {
     std::optional<core::BooruProfile> profile;
+    bool enabled = true;
     if (booru == core::kGelbooru)
         profile = m_client.profile();
-    else if (auto *registry = backend().service<BooruRegistry>())
-        profile = registry->profile(booru);
+    if (auto *registry = backend().service<BooruRegistry>()) {
+        for (const BooruRegistry::Entry &e : registry->entries()) {
+            if (e.profile.id == booru) {
+                profile = e.profile;
+                enabled = e.enabled;
+            }
+        }
+    }
     if (!profile) {
         reply(Result::notFound(QStringLiteral("No such booru")));
+        return;
+    }
+    if (!enabled) { // only its media may be asked for
+        reply(Result::error(QStringLiteral("BOORU_UNAVAILABLE"),
+                            profile->name + QStringLiteral(" is switched off")));
         return;
     }
     const BooruSecretKeys keys = secretKeys(booru);
@@ -153,7 +173,7 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
         }
     } else {
         if (!credentialsReadable(backend().secrets(), keys)) {
-            backend().secrets().retryUnreadable();
+            retryKeys(backend());
             reply(Result::error("SECRET_UNAVAILABLE",
                                   "The saved credentials could not be read from the keychain"));
             return;
@@ -172,6 +192,9 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
     std::unique_ptr<GelbooruClient> own;
     GelbooruClient *client = &m_client;
     if (booru != core::kGelbooru) {
+        // The client is gone when the page arrives, so it can't ask for the ratings again; the
+        // key check doesn't need them.
+        profile->jsonRatings = false;
         own = std::make_unique<GelbooruClient>(backend(), *profile);
         client = own.get();
     }
@@ -179,6 +202,12 @@ void SourceService::validateSettingsOn(const QString &booru, const QString &rawU
     client->request(
         {{"s", "post"}, {"q", "index"}, {"limit", "1"}}, this,
         [this, reply, probe, keys, booru, name, explicitCredentials](UpstreamResult u) {
+            // Removed while the check was out: its keys are deleted and must stay so.
+            auto *registry = backend().service<BooruRegistry>();
+            if (booru != core::kGelbooru && (!registry || !registry->profile(booru))) {
+                reply(Result::notFound(QStringLiteral("No such booru")));
+                return;
+            }
             // A 200 with a JSON `success: false` body is how the API says "bad key".
             bool rejected = u.reason == UpstreamResult::Reason::Auth ||
                             u.reason == UpstreamResult::Reason::Invalid;

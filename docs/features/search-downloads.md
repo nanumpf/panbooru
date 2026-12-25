@@ -112,7 +112,8 @@ that reveals the folder. The finished card stays in the task popover with `Show`
   before it finishes. What still fails stays skipped; the finished card says `3 posts could not be
   downloaded` and offers `Retry skipped`. `Disk full`, `Folder can't be written
   to` and `Folder is not available` (an unplugged drive) stop the task as a failed card; `Retry`
-  continues from where it stopped. A rate limit is waited out, not counted as an attempt.
+  continues from where it stopped. A rate limit is waited out, not counted as an attempt; Pause and
+  Cancel end the wait at once.
 
 ### Other boorus
 
@@ -208,9 +209,11 @@ are kept in it.
 **Importing into another Panbooru**: `Import download…` on the Albums page picks a folder, reads
 its manifest and shows a sheet with the counts (`1,204 posts`, `41 already in your library`) and
 the destination: `Favorites`, or an album by name (an existing album, or a new one; the default
-name is the download's). The import runs on the archive import path: posts are deduplicated as an
-archive import does, tags come from the manifest, and originals come from the folder, checked
-against sha256. A file listed in the manifest but missing from the folder is skipped and counted;
+name is the download's). The import runs on the archive import path: a post that is already saved
+joins the collection as the item it is, and so does a file already saved from another booru (same
+md5, never between two posts of one booru). Tags come from the manifest, and originals come from the
+folder, checked against sha256. In a safe workspace a new album is marked "Show in safe mode", as
+every album created there. A file listed in the manifest but missing from the folder is skipped and counted;
 it is not fetched from Gelbooru.
 
 ### Safe mode and blacklist
@@ -277,7 +280,7 @@ workspace names.
 The design above shipped with these changes and findings:
 
 - **Posts already in the library on import.** Importing a download folder adds a post that is
-  already saved (same source and id, for example saved from Gelbooru) to the chosen favorites or
+  already saved (same source and id, or the same file saved from another booru) to the chosen favorites or
   album as the item it is, and counts it as `already in your library`. Only new posts get the
   import's own metadata.
 - **A manifest with a file name that leaves the folder** (`../x`, a slash) is refused as a whole:

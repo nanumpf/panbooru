@@ -123,6 +123,7 @@ private:
     /// The player is held (paused) until its picture at this position arrives, so the place left
     /// is not seen and heard while the one skipped to loads. -1: not held.
     qint64 m_heldFor = -1;
+    bool m_heldArrived = false; ///< that picture is there, but another seek was already waiting
     QElapsedTimer m_heldSince;
     bool m_playing = false;
     bool m_ready = false;

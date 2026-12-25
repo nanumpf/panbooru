@@ -73,6 +73,34 @@ private slots:
         QVERIFY(seenMemberships.isEmpty());
     }
 
+    // The album picker's Remove for several posts is one removal: Undo restores all of them.
+    void removingSeveralIsOneUndo()
+    {
+        TestBackend tb;
+        AlbumsController albums(tb.backend.get());
+        AlbumMembershipController membership(tb.backend.get());
+        const QString album = await([&](auto cb) { albums.createAlbum("Mine", cb); })
+                                  .data.toObject().value("id").toString();
+        QVariantList posts, rows;
+        for (const QString remoteId : {"100", "101", "102"}) {
+            const QString item = makeItem(tb, remoteId, remoteId + ".jpg");
+            QVERIFY(svc::addAlbumItem(svc::be(tb), album, QJsonObject{{"itemId", item}}).ok);
+            posts << QVariantMap{{"remoteId", remoteId}, {"itemId", item}};
+            rows << QVariantMap{{"albumId", album}, {"itemId", item}};
+        }
+        const auto members = [&] {
+            return svc::albumLookup(svc::be(tb), album, {"100", "101", "102"})
+                .data.toObject().value("members").toArray().size();
+        };
+        QCOMPARE(members(), 3);
+        QString kind;
+        membership.applyChoice(album, posts, rows, [&](const QString &k) { kind = k; });
+        QTRY_COMPARE(kind, QString("remove"));
+        QCOMPARE(members(), 0);
+        QVERIFY(svc::undoRemoval(svc::be(tb), svc::currentRemoval(svc::be(tb))).ok);
+        QCOMPARE(members(), 3);
+    }
+
     void failingAddReportsFailed()
     {
         TestBackend tb;

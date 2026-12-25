@@ -72,9 +72,12 @@ public:
     void favoriteSuggestions(const QString &pattern, Reply reply);
     /// `{categories: {name: category}}` from the local tag cache only ("unknown" when absent).
     void cachedTagCategories(const QStringList &names, Reply reply);
-    /// Unfavorites library item `itemId` (undoable): `{removed: true}`. NOT_FOUND when it is not a
+    /// Unfavorites library item `itemId` (undoable), as `removeFavorites`. NOT_FOUND when it is not a
     /// favorite (or not visible in safe mode).
     void removeFavorite(const QString &itemId, Reply reply);
+    /// Unfavorites several items as one removal, which one undo restores:
+    /// `{removed: true, itemIds: [those that were favorites]}`. NOT_FOUND when none was.
+    void removeFavorites(const QStringList &itemIds, Reply reply);
     /// `{removalId: string|null}`: the open removal the global Undo can still restore.
     void currentRemoval(Reply reply);
     /// Restores removal `removalId`: `{restored: true, previews: [src]}`. NOT_FOUND when it is

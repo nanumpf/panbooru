@@ -103,11 +103,14 @@ Both lists use the same field:
   progress ("165 left"), "Mark reviewed up to here", the frontier tick and paging are all exact,
   because the blacklisted posts are not in the results at all.
 - **The tags are fixed when a search starts.** The view keeps the list it was searched with, for
-  its next pages, back/forward and the workspace checkpoint. Editing the blacklist applies from
+  its next pages, back/forward and the workspace checkpoint. (Back/forward leave the switch below
+  as it is in the tab.) Editing the blacklist applies from
   the next search; it never reshuffles the positions of a search that is partly reviewed.
 - **The query wins.** A tag the query asks for (`gore`) or a rating the view's rating filter
   selects is not sent as `-tag` for that search, so searching for a blacklisted tag shows its
-  posts instead of returning nothing. A tag the query already excludes is not sent twice.
+  posts instead of returning nothing. A tag the query already excludes is not sent twice. An
+  exclusion or a rating that is only one alternative of an OR group (`{cat ~ -gore}`,
+  `{rating:general ~ cat}`) doesn't hold for every post found, so the blacklist stays on for it.
 - **Blacklist filter**: when the search was sent with blacklisted tags, the filter list has a
   Blacklist row with a switch, and, if pinned, the search bar has an `eye` item (no text). Their
   tooltip lists the tags that were left out, and the ones skipped because the query asks for them.
@@ -151,8 +154,8 @@ positions to keep stable).
 A blacklisted post opened in the viewer (a blurred album tile, or a post opened by id) shows the
 image and its backdrop blurred, with one glass card: eye, **Blacklisted**, the matching tag in
 its tag color, **Show** and **Next**. Show reveals it until the viewer leaves this post.
-Keyboard navigation works; video does not autoplay while blurred. The details and tag panel stay
-readable, so the owner can see why it matched.
+Keyboard navigation works; video does not autoplay while blurred, and Space does not play it. The
+details and tag panel stay readable, so the owner can see why it matched.
 
 **Stepping skips blurred posts.** Next and previous (arrow keys, the viewer's buttons, the
 card's Next) skip posts that are blurred, so moving through an album never lands on one. The

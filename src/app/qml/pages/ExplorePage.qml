@@ -43,6 +43,7 @@ Item {
 
     property string handledId: ""
     property string handledQuery: ""
+    property int handledRestores: 0
     property bool acceptScroll: false
     property real lastTop: 0
     property var pending: null          // filters for the next query change, consumed by sync()
@@ -59,8 +60,10 @@ Item {
 
     readonly property var viewerComponent: Qt.createComponent("Panbooru", "Viewer")
     readonly property bool viewerAvailable: viewerComponent && viewerComponent.status === Component.Ready
-    readonly property int viewerIndex: viewing ? (posts, results.indexOf(viewPostId)) : -1
-    readonly property var quickTarget: (Selection.quickRevision, Selection.quickTarget(viewId))
+    // Reads that only make a binding follow a change must count for its value: the compiler drops
+    // the others, `(posts, ...)` for one.
+    readonly property int viewerIndex: viewing && posts.length > 0 ? results.indexOf(viewPostId) : -1
+    readonly property var quickTarget: Selection.quickRevision >= 0 ? Selection.quickTarget(viewId) : ({})
     /// Review progress is tracked (and shown) only while an album is armed for this view.
     readonly property bool tracking: quickTarget.id !== undefined && quickTarget.id !== ""
     readonly property int furthest: tracking && progress && progress.furthest ? progress.furthest : 0
@@ -93,8 +96,9 @@ Item {
 
     /// {state, leftOut, skipped, hidden} of the active view's search: the list it was applied
     /// with, and how many posts it hid (-1 while unknown).
-    readonly property var blacklistIndicator: (results.blacklistRevision, results.settledKey,
-                                               results.blacklistIndicator(Workspace.activeView))
+    readonly property var blacklistIndicator:
+        results.blacklistRevision >= 0 && results.settledKey.length >= 0
+        ? results.blacklistIndicator(Workspace.activeView) : ({})
     /// Tag categories of the listed terms on `tagBooru`, for the tooltip colors, keyed
     /// "<booru>\n<term>" ("" while unknown).
     property var blacklistCategories: ({})
@@ -112,7 +116,7 @@ Item {
         if (names.length === 0)
             return;
         SourceController.tagCategories(names, function (r) {
-            if (!r.ok)
+            if (!page || !r.ok) // no page: it went away before the answer came
                 return;
             const next = Object.assign({}, page.blacklistCategories);
             for (const name of names)
@@ -201,10 +205,14 @@ Item {
 
     // ---- searching ----
 
+    /// Without filters: the search back or forward brought back, as it was applied.
     function restartSearch(id, query, f) {
         Selection.exit(id);
         suggestions = [];
-        results.restart(id, query, f);
+        if (f)
+            results.restart(id, query, f);
+        else
+            results.restore(id);
         gallery.scrollToTop();
         searchHidden = false;
         syncRow();
@@ -306,13 +314,18 @@ Item {
         if (!v.id)
             return;
         progress = Workspace.progressFor(v.id);
-        if (v.id === handledId && v.query === handledQuery)
+        // Back and forward can change the filters alone.
+        const restored = Workspace.searchesRestored !== handledRestores;
+        if (v.id === handledId && v.query === handledQuery && !restored)
             return;
         const switched = v.id !== handledId;
         handledId = v.id;
         handledQuery = v.query;
+        handledRestores = Workspace.searchesRestored;
         if (switched)
             switchTo(v);
+        else if (restored)
+            restartSearch(v.id, v.query, null);
         else
             queryChanged(v);
     }
@@ -338,7 +351,7 @@ Item {
     }
 
     function queryChanged(v) {
-        // The query of the active view changed (tag action, back/forward, rename).
+        // The query of the active view changed (tag action, rename).
         const f = pending || results.filtersOf(v);
         pending = null;
         restartSearch(v.id, v.query, f);
@@ -397,6 +410,7 @@ Item {
             Workspace.start();
         syncTracking();
         sync();
+        syncSelectionLayer();
         forceActiveFocus();
         takeSearchFocus();
         const q = Qt.application.arguments.indexOf("--explore-query");
@@ -496,7 +510,7 @@ Item {
         const token = results.loneTag(Workspace.activeView.query || "");
         if (token) {
             SourceController.tagCategories([token], function (r) {
-                if (!r.ok) return;
+                if (!page || !r.ok) return;
                 const category = r.categories[token];
                 if (category && results.loneTag(Workspace.activeView.query || "") === token)
                     page.tagCategory = category;
@@ -842,7 +856,7 @@ Item {
         onLeftOutToggled: (id, leftOut) => page.setLeftOut(id, leftOut)
         onBooruRetried: id => results.retryBooru(id)
         categoryLookup: (names, done) => SourceController.tagCategories(names, function (r) {
-            done(r && r.ok ? r.categories : {});
+            done(r && r.ok ? r.categories : null);
         }, page.tagBooru)
         onQueryEdited: (value, term) => { suggestTimer.value = term; suggestTimer.restart(); }
         onSearch: (query, filters) => page.runSearch(query, filters)
@@ -863,16 +877,19 @@ Item {
         onBlacklistToggleRequested: page.toggleBlacklist()
     }
 
-    // Selection mode is a layer: Escape leaves it after any open popover.
+    // Selection mode is a layer: Escape leaves it after any open popover. A view keeps its
+    // selection while another page is shown, so the page can also start in it.
+    function syncSelectionLayer() {
+        if (gallery.selecting)
+            Layers.push(gallery, function () { gallery.exitSelection(); });
+        else
+            Layers.remove(gallery);
+    }
     Connections {
         target: gallery
-        function onSelectingChanged() {
-            if (gallery.selecting)
-                Layers.push(gallery, function () { gallery.exitSelection(); });
-            else
-                Layers.remove(gallery);
-        }
+        function onSelectingChanged() { page.syncSelectionLayer(); }
     }
+    Component.onDestruction: Layers.remove(gallery)
 
     // Floating pill: search progress and the armed album.
     Rectangle {

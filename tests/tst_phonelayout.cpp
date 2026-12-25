@@ -3,6 +3,7 @@
 
 #include "phonescene.h"
 
+#include "backend/jobs/originalstore.h"
 #include "backend/library/albumservice.h"
 
 #include <QElapsedTimer>
@@ -222,7 +223,15 @@ constexpr const char *kApp = R"(
         list.t = v;
         taskPop.openAt(window.contentItem, 100, 100);
     }
+    function setAndroid(on) { Shell.android = on; }
     function pick() { picker.openFor(corner, [{ remoteId: "1", tags: [], width: 10, height: 10 }], {}); }
+    /// The picker for library item `id` (post 1), with quick add for the view, as Explore opens it.
+    function pickItem(id) {
+        picker.openFor(corner, [{ remoteId: "1", itemId: id, tags: [], width: 10, height: 10 }],
+                       { viewId: Workspace.activeId });
+    }
+    property alias picker: picker
+    readonly property string quickAlbum: (Selection.quickRevision, Selection.quickTarget(Workspace.activeId).id || "")
     TaskLogic { id: logic }
     AppShell { anchors.fill: parent }
     Toaster {}
@@ -251,6 +260,68 @@ public:
         QTest::qWait(400);
     }
     QQuickItem *root() const { return window()->contentItem(); }
+};
+
+/// The whole app with `count` albums and the album picker open for a favorite that is in none.
+class PickerScene : public AppScene
+{
+public:
+    PickerScene(int count, QSize size) : AppScene(size)
+    {
+        // The favorite's original is never fetched: no host resolves.
+        qobject_cast<panbooru::backend::GelbooruFetcher *>(backend().backend->fetcher())
+            ->setTestResolver([](const QString &) { return QList<QHostAddress>(); });
+        for (int i = 0; i < count; ++i) {
+            const auto made = runOn(*backend().backend, &panbooru::backend::AlbumService::createAlbum,
+                                    QString("Album %1").arg(i, 2, 10, QLatin1Char('0')));
+            if (!made.ok)
+                qFatal("no album: %s", qPrintable(made.message));
+        }
+        m_item = makeItem(backend(), "1", "one.jpg");
+        call("pickItem", m_item);
+        if (!QTest::qWaitFor([&] { return picker()->property("opened").toBool()
+                                          && picker()->property("entries").toList().size() == count; }))
+            qFatal("the picker did not open");
+        QTest::qWait(300);
+    }
+    QObject *picker() const { return window()->property("picker").value<QObject *>(); }
+    /// The album in row `index`, "" for the line between them.
+    QString rowName(int index) const
+    {
+        return picker()->property("entries").toList().value(index).toMap().value("album").toMap()
+            .value("name").toString();
+    }
+    bool saved() const
+    {
+        return !picker()->property("busy").toBool() && picker()->property("pending").toMap().isEmpty();
+    }
+    /// Names of the albums the post is in, from the library.
+    QStringList albumsWithPost()
+    {
+        QSet<QString> ids;
+        for (const QJsonValue &row : svc::memberships(*backend().backend, m_item, "1").data.toObject()
+                                         .value("memberships").toArray())
+            ids << row.toObject().value("albumId").toString();
+        QStringList out;
+        for (const QJsonValue &album : svc::listAlbums(*backend().backend).data.toObject().value("albums").toArray())
+            if (ids.contains(album.toObject().value("id").toString()))
+                out << album.toObject().value("name").toString();
+        return out;
+    }
+    QQuickItem *list() const
+    {
+        QQuickItem *hit = nullptr;
+        walk(root(), [&](QQuickItem *item) {
+            if (item->objectName() != "pickerRow")
+                return;
+            for (hit = item; hit && !hit->inherits("QQuickListView");)
+                hit = hit->parentItem();
+        });
+        return hit;
+    }
+
+private:
+    QString m_item;
 };
 
 /// Width of the shown page heading `text`, 0 when there is none.
@@ -399,6 +470,34 @@ private slots:
         QVERIFY(focus);
         QVERIFY2(focus->inherits("QQuickTextEdit"), focus->metaObject()->className());
         QVERIFY(scene.item("searchRow")->isAncestorOf(focus));
+    }
+
+    // G54: Search in the filters sheet leaves the field, as every other search does: the keyboard
+    // doesn't come back over the results when the sheet has gone.
+    void searchInTheSheetLeavesTheField()
+    {
+        AppScene scene;
+        QQuickItem *row = scene.item("searchRow");
+        QVERIFY(row);
+        scene.tap(row->property("inputItem").value<QQuickItem *>());
+        QTRY_VERIFY(row->property("fieldFocused").toBool());
+        for (const char ch : QByteArray("cat"))
+            QTest::keyClick(scene.window(), ch);
+        QSignalSpy searches(row, SIGNAL(search(QString,QVariant)));
+        QObject *sheet = row->findChild<QObject *>("filtersSheet");
+        QVERIFY(sheet);
+        scene.tap(scene.item("filterButton"));
+        QTRY_VERIFY(sheet->property("opened").toBool());
+        PhoneScene::settle();
+        QQuickItem *search = button(scene, "Search");
+        QVERIFY(search);
+        QVERIFY(sheet->property("contentItem").value<QQuickItem *>()->isAncestorOf(search));
+        scene.tap(search);
+        QTRY_COMPARE(searches.count(), 1);
+        QCOMPARE(searches[0][0].toString().trimmed(), "cat");
+        QTRY_VERIFY(!sheet->property("visible").toBool());
+        PhoneScene::settle();
+        QVERIFY(!row->property("fieldFocused").toBool());
     }
 
     // Enter on an on-screen keyboard arrives as a typed line break, not as a key: it searches. Line
@@ -564,6 +663,60 @@ private slots:
             QVERIFY2(titleWidth(scene, name) >= 120, qPrintable(QString::number(titleWidth(scene, name))));
             scene.shot("album");
         }
+    }
+
+    void collectionSelectionBarFits_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addRow("411") << 411;
+        QTest::addRow("360") << 360;
+    }
+    // G87: with a selection in Favorites, the bar's buttons stay inside it and the window, and it
+    // says how many posts are selected.
+    void collectionSelectionBarFits()
+    {
+        QFETCH(int, width);
+        PhoneScene scene(kCollections, {width, 918});
+        const QString item = makeItem(scene.backend(), "100", "a.jpg");
+        const QString second = makeItem(scene.backend(), "101", "b.jpg");
+        scene.backend().backend->db().runBlocking([&](QSqlDatabase &db) {
+            panbooru::backend::OriginalStore::recordOriginal(db, item, "hash", "originals/a.jpg", "image/jpeg", 1);
+            panbooru::backend::OriginalStore::recordOriginal(db, second, "hash2", "originals/b.jpg", "image/jpeg", 1);
+        });
+        emit scene.backend().backend->changed("items"); // the page may have loaded them as queued
+        const auto tile = [&] {
+            QQuickItem *hit = nullptr;
+            walk(scene.window()->contentItem(), [&](QQuickItem *i) {
+                if (i->property("postIndex").isValid() && i->property("postIndex").toInt() == 0)
+                    hit = i;
+            });
+            return hit;
+        };
+        QTRY_VERIFY(tile());
+        PhoneScene::settle();
+        scene.hold(tile());
+        QTRY_VERIFY(scene.item("selectionPill"));
+        PhoneScene::settle();
+        QQuickItem *pill = scene.item("selectionPill");
+        scene.shot("selection");
+        QStringList wrong{outside(scene.window()->contentItem()), overflowing(pill)};
+        QQuickItem *count = nullptr;
+        walk(pill, [&](QQuickItem *i) {
+            if (i->inherits("QQuickText") && i->property("text").toString() == "1")
+                count = i;
+        });
+        if (!count || count->width() < count->implicitWidth())
+            wrong << QString("the count is %1 wide").arg(count ? count->width() : -1);
+        wrong.removeAll(QString());
+        QCOMPARE(wrong.join('\n'), QString());
+
+        // Select all is in the More menu here.
+        QVERIFY(!scene.item("selectAll"));
+        scene.tap(button(scene, "More"));
+        QTRY_VERIFY(label(scene, "Select all"));
+        QTest::qWait(250);
+        scene.tap(label(scene, "Select all"));
+        QTRY_COMPARE(count->property("text").toString(), "2");
     }
 
     void holdOpensMenuOnly()
@@ -844,6 +997,229 @@ private slots:
         drawer.call("inset");
         drawer.call("drawer", true);
         QCOMPARE(underInsets(drawer.root(), {"dock", "newSearch"}), QString());
+    }
+
+    // G75: in the album picker Enter acts on the album the arrow keys chose. Pressed twice it does
+    // not put the post in a second album.
+    void enterTwiceLeavesTheOtherAlbums()
+    {
+        PickerScene scene(4, {1280, 900});
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(scene.window(), Qt::Key_Down);
+        const int row = scene.picker()->property("highlighted").toInt();
+        QCOMPARE(row, 2);
+        const QString chosen = scene.rowName(row);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QCOMPARE(scene.rowName(0), chosen);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_VERIFY(scene.saved());
+        QStringList others = scene.albumsWithPost();
+        others.removeAll(chosen);
+        QCOMPARE(others, QStringList());
+    }
+
+    // G75: a pointer resting over the list does not take the highlight from the keys when the rows
+    // move under it. Moved, it does.
+    void restingPointerLeavesTheKeysChoice()
+    {
+        PickerScene scene(6, {1280, 900});
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 4);
+        QTest::keyClick(scene.window(), Qt::Key_Up);
+        const int row = scene.picker()->property("highlighted").toInt();
+        QCOMPARE(row, 3);
+        const QString chosen = scene.rowName(row);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(100);
+        QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(4))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 4);
+    }
+
+    // G75: the same for a row that the pointer highlighted: Enter follows its album too.
+    void enterTwiceOnThePointersRow()
+    {
+        PickerScene scene(6, {1280, 900});
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(3))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 3);
+        const QString chosen = scene.rowName(3);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(100);
+        QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList());
+    }
+
+    // G76: after the arrow keys chose a row and the wheel scrolled on, a click leaves the list where
+    // it is, and so does a click far down a long list.
+    void clickingAnAlbumMovesNoOtherRow_data()
+    {
+        QTest::addColumn<int>("count");
+        QTest::addColumn<int>("contentY");
+        QTest::addColumn<bool>("keys");
+        QTest::addColumn<bool>("target");
+        QTest::newRow("after the keys") << 40 << 720 << true << false;
+        QTest::newRow("quick add, after the keys") << 40 << 720 << true << true;
+        QTest::newRow("250 albums") << 250 << 2510 << false << false;
+        QTest::newRow("250 albums, far down") << 250 << 6010 << false << false;
+        QTest::newRow("250 albums, the end") << 250 << 250 * 28 - 320 << false << false;
+    }
+    void clickingAnAlbumMovesNoOtherRow()
+    {
+        QFETCH(int, count);
+        QFETCH(int, contentY);
+        QFETCH(bool, keys);
+        QFETCH(bool, target);
+        PickerScene scene(count, {1280, 900});
+        QQuickItem *list = scene.list();
+        QVERIFY(list);
+        const QPoint at = list->mapToScene({target ? list->width() - 12 : 60, 160}).toPoint();
+        QTest::mouseMove(scene.window(), at);
+        if (keys)
+            QTest::keyClick(scene.window(), Qt::Key_Down);
+        list->setProperty("contentY", contentY);
+        QTest::qWait(50);
+        const auto top = [&](const QString &name) {
+            const QQuickItem *text = label(scene, name);
+            return text ? list->mapFromScene(PhoneScene::center(text)).y() : -1000;
+        };
+        int row = -1;
+        for (int i = 0; i < count && row < 0; ++i)
+            if (qAbs(top(scene.rowName(i)) - 160) <= 14)
+                row = i;
+        QVERIFY(row > 2);
+        const QString chosen = scene.rowName(row), before = scene.rowName(row - 2),
+                      next = scene.rowName(row + 1);
+        const qreal beforeAt = top(before), nextAt = top(next);
+        QTest::mouseClick(scene.window(), Qt::LeftButton, {}, at);
+        const auto stays = [&] {
+            // The rows below close the gap, or those above make room for the row and the line.
+            return qAbs(top(before) - beforeAt) <= 38 && qAbs(top(next) - nextAt) <= 38;
+        };
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(50);
+        QVERIFY2(stays(), qPrintable(QString("%1 to %2").arg(nextAt).arg(top(next))));
+        // Another one, now that the line is there, and back up to the first.
+        QTest::mouseClick(scene.window(), Qt::LeftButton, {}, at);
+        QTRY_COMPARE(scene.albumsWithPost().size(), 2);
+        QTRY_VERIFY(scene.saved());
+        QVERIFY(qAbs(top(before) - beforeAt) <= 2 * 28 + 9 + 1); // both, at the list's end
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        QTest::qWait(50);
+        QVERIFY(label(scene, chosen));
+    }
+
+    // G76: the picker stays open to choose several albums; choosing one far down the list leaves
+    // the list where it is.
+    void choosingAnAlbumKeepsThePickersPlace()
+    {
+        PickerScene scene(40, {1280, 900});
+        QQuickItem *list = scene.list();
+        QVERIFY(list);
+        list->setProperty("contentY", 600);
+        QTest::qWait(50);
+        const int row = 25;
+        const QString chosen = scene.rowName(row), next = scene.rowName(row + 1);
+        const auto inSight = [&](const QString &name) {
+            const QQuickItem *text = label(scene, name);
+            return text && list->mapRectToScene(list->boundingRect()).contains(PhoneScene::center(text));
+        };
+        QVERIFY(inSight(chosen) && inSight(next));
+        QTest::mouseClick(scene.window(), Qt::LeftButton, {},
+                          PhoneScene::center(label(scene, chosen)).toPoint());
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(50);
+        QVERIFY2(inSight(next), qPrintable(QString("the list went from 600 to %1")
+                                               .arg(list->property("contentY").toReal())));
+    }
+
+    // G77: in the album picker on a phone a tap does what the row shows. Its quick add button
+    // takes a tap only where it is drawn.
+    void pickerHasNoHiddenButton()
+    {
+        PickerScene scene(3, PhoneScene::pixel);
+        const QString name = scene.rowName(1);
+        QQuickItem *row = nullptr;
+        walk(scene.root(), [&](QQuickItem *item) {
+            if (item->objectName() == "pickerRow" && item->property("text").toString() == name)
+                row = item;
+        });
+        QVERIFY(row);
+        const QPointF at = row->mapToScene({row->width() - 12, row->height() / 2});
+        bool drawn = false;
+        walk(scene.root(), [&](QQuickItem *item) { // nothing with opacity 0
+            drawn = drawn || (item->objectName() == "pickerTarget"
+                              && item->mapRectToScene(item->boundingRect()).contains(at));
+        });
+        scene.tap(at);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{name});
+        QTRY_VERIFY(scene.saved());
+        QVERIFY2(drawn || scene.window()->property("quickAlbum").toString().isEmpty(),
+                 "a tap on the empty end of a row set the quick add album");
+    }
+
+    // G77: phone-layout.md, "48 logical pixels for anything tappable".
+    void pickerRowsAreTouchSize()
+    {
+        PickerScene scene(3, PhoneScene::pixel);
+        scene.shot("album-picker");
+        QCOMPARE(smallTargets(scene.root()), QString());
+    }
+
+    // G78: Android's Back closes an open menu or dialog first, also with the phone held sideways,
+    // where the window is wide enough for the desktop layout.
+    // (Not on the desktop: nothing changes there.)
+    void backClosesTheTopLayerSideways_data()
+    {
+        QTest::addColumn<QSize>("size");
+        QTest::addColumn<bool>("dialog");
+        QTest::newRow("menu upright") << PhoneScene::pixel << false;
+        QTest::newRow("dialog upright") << PhoneScene::pixel << true;
+        QTest::newRow("menu sideways") << PhoneScene::pixel.transposed() << false;
+        QTest::newRow("dialog sideways") << PhoneScene::pixel.transposed() << true;
+    }
+    void backClosesTheTopLayerSideways()
+    {
+        QFETCH(QSize, size);
+        QFETCH(bool, dialog);
+        AppScene scene(size);
+        scene.call("setAndroid", true);
+        const auto made = runOn(*scene.backend().backend,
+                                &panbooru::backend::AlbumService::createAlbum, QString("Cats"));
+        QVERIFY2(made.ok, qPrintable(made.message));
+        scene.call("go", "albums");
+        QQuickItem *card = nullptr;
+        const auto findCard = [&] {
+            card = nullptr;
+            walk(scene.root(), [&](QQuickItem *item) {
+                if (QByteArray(item->metaObject()->className()).startsWith("CollectionCard"))
+                    card = item;
+            });
+            return card != nullptr;
+        };
+        QTRY_VERIFY(findCard());
+        scene.hold(card);
+        QTRY_VERIFY(label(scene, "Delete"));
+        QTest::qWait(300);
+        if (dialog) {
+            scene.tap(label(scene, "Delete"));
+            QTRY_VERIFY(label(scene, "Delete this album?"));
+            QTest::qWait(300);
+        }
+        const QString top = dialog ? "Delete this album?" : "Delete";
+        QTest::keyClick(scene.window(), Qt::Key_Back);
+        QTest::qWait(300);
+        QVERIFY2(findCard(), "Back left the page");
+        QTRY_VERIFY2_WITH_TIMEOUT(!label(scene, top), "Back left it open", 2000);
     }
 };
 

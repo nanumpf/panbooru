@@ -20,6 +20,10 @@ namespace panbooru::core
 enum class FeedOrder { Newest, Oldest, Turns };
 /// "Newest", "Oldest": by upload date. "Highest score", "Random" and anything else: Turns.
 FeedOrder feedOrder(const QString &sort);
+/// The order of a search with `query` and the Order filter `sort`. A `sort:` term typed in the
+/// query orders the boorus' answers as the filter does: `sort:id:asc` is Oldest, `sort:id` and
+/// `sort:id:desc` Newest, any other Turns. Turns too when the search asks for two orders at once.
+FeedOrder feedOrder(const QString &query, const QString &sort);
 
 struct FeedPost {
     QString key;                    ///< post key; its booru is PostKey::parse(key).booru

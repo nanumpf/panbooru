@@ -389,6 +389,24 @@ CREATE TABLE tag_evidence (
 CREATE TABLE tag_evidence_posts (source text not null, md5 text not null, primary key (source, md5));
 )SQL";
 
+// v15: an index for finding the items that use an original (each purged item asks), and the safe
+// mode of the workspace a collection import was queued in, so that a resumed import still knows
+// it. Imports queued before have 0.
+const char *const kV15 = R"SQL(
+CREATE INDEX saved_items_media ON saved_items (media_id);
+ALTER TABLE collection_imports ADD COLUMN safe integer not null default 0;
+)SQL";
+
+// v16: imports of a search for Animated images and Videos start over: they read pages of all kinds before,
+// and the search now asks for these two only, whose pages are others. What they added stays and is
+// not added or counted again. A failed one can be retried, so it starts over too.
+const char *const kV16 = R"SQL(
+UPDATE collection_imports SET page_cursor = 0, total = null
+WHERE source_kind IN ('gelbooru', 'saved-search')
+	AND state IN ('queued', 'leased', 'paused', 'failed')
+	AND media LIKE '%"Animated images"%' AND media LIKE '%"Videos"%' AND media NOT LIKE '%"Images"%';
+)SQL";
+
 const QList<Migration> &all()
 {
     static const QList<Migration> list = {
@@ -406,6 +424,8 @@ const QList<Migration> &all()
         {12, QString::fromUtf8(kV12), &fillItemColumns},
         {13, QString::fromUtf8(kV13)},
         {14, QString::fromUtf8(kV14)},
+        {15, QString::fromUtf8(kV15)},
+        {16, QString::fromUtf8(kV16)},
     };
     return list;
 }
@@ -531,7 +551,13 @@ bool migrate(QSqlDatabase &db, QString *error, const QString &backupDir)
                 *error = err;
             return false;
         }
-        db.commit();
+        if (!db.commit()) { // e.g. the disk is full: the later versions need this one
+            err = db.lastError().text();
+            db.rollback();
+            if (error)
+                *error = err;
+            return false;
+        }
     }
     return true;
 }

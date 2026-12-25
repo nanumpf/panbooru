@@ -6,6 +6,7 @@
 #include <QtTest>
 
 #include <QDir>
+#include <QFontMetricsF>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
@@ -138,8 +139,13 @@ private slots:
         QVERIFY(!child("viewsTopLine")->isVisible());
         QVERIFY(!child("viewsBottomLine")->isVisible());
         QCOMPARE(top(views) + views->property("topMargin").toReal() + 1 - bottom(child("newSearch")), 12.0);
-        const qreal label = top(child("albumsLabel")) - (bottom(views) - 1);
-        QVERIFY2(qAbs(label - 12.0) <= 1.5, qPrintable(QString::number(label)));
+        // The Albums title's capitals sit as far under the view list as they are from the left edge.
+        auto *label = child("albumsLabel");
+        const QFontMetricsF metrics(label->property("font").value<QFont>());
+        const qreal capTop = top(label) + metrics.ascent() - metrics.capHeight();
+        const qreal above = capTop - bottom(views);
+        const qreal left = label->mapToItem(bar, QPointF(0, 0)).x();
+        QVERIFY2(qAbs(above - left) <= 1.0, qPrintable(QStringLiteral("above %1, left %2").arg(above).arg(left)));
         // 8 px to the left, right (inside the 1 px border) and bottom edges, for rows too.
         QCOMPARE(bar->height() - bottom(dock), 8.0);
         QQuickItem *row = nullptr;

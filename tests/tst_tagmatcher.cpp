@@ -47,12 +47,12 @@ struct TagSite {
     {
         return QUrlQuery(QUrl(QString::fromUtf8(r.target)).query());
     }
-    /// The names starting with `prefix`, most posts first.
+    /// The names starting with `prefix` (in any case), most posts first.
     static QStringList startingWith(const QHash<QString, SiteTag> &tags, const QString &prefix)
     {
         QStringList names;
         for (auto it = tags.cbegin(); it != tags.cend(); ++it)
-            if (it.key().startsWith(prefix))
+            if (it.key().startsWith(prefix, Qt::CaseInsensitive))
                 names << it.key();
         std::sort(names.begin(), names.end(), [&](const QString &a, const QString &b) {
             return tags[a].count > tags[b].count;
@@ -371,6 +371,35 @@ private slots:
         QCOMPARE(resolve(tb, {"rin_(x)"}).matches.value("rin_(x)"),
                  (core::TagMatch{How::Qualifier, "rin"}));
         QVERIFY(!site.asked().contains("q:rin"));
+    }
+
+    // G29: a name typed with a capital letter is the booru's lower-case tag, also when more popular
+    // names crowd that one out of the suggestions.
+    void caseIsIgnoredWithoutSuggestions()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"blue", {0, 5}}};
+        for (int i = 0; i < 12; ++i)
+            site.tags.insert(QStringLiteral("blue_%1").arg(i), {0, 100 + i});
+        join(tb, site);
+        const Answer a = resolve(tb, {"Blue"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("Blue").name, QString("blue"));
+    }
+
+    // The same for a name with a qualifier more or less, and for the category Gelbooru knows.
+    void caseIsIgnoredWithQualifiers()
+    {
+        TestBackend tb;
+        TagSite site;
+        site.tags = {{"saber_(fate)", {4, 50}}, {"rin", {4, 1}}};
+        site.gelbooru = {{"saber", {4, 100}}, {"rin_(x)", {4, 100}}};
+        join(tb, site);
+        const Answer a = resolve(tb, {"Saber", "Rin_(X)"});
+        QVERIFY(a.ok);
+        QCOMPARE(a.matches.value("Saber"), (core::TagMatch{How::Qualifier, "saber_(fate)"}));
+        QCOMPARE(a.matches.value("Rin_(X)"), (core::TagMatch{How::Qualifier, "rin"}));
     }
 
     void unrelatedNamesDoNotCrowdTheCandidates()
@@ -995,7 +1024,8 @@ private slots:
         const core::TagMatch learned{How::Learned, "neko"};
         std::optional<TagMatcher::Matches> known;
         matcher(tb).cached(kBooru, {"cat"}, nullptr,
-                           [&](const TagMatcher::Matches &m, const QStringList &) { known = m; });
+                           [&](const TagMatcher::Matches &m, const QStringList &,
+                               const TagMatcher::Matches &) { known = m; });
         QTRY_VERIFY(known);
         QCOMPARE(known->value("cat"), learned);
         QCOMPARE(resolve(tb, {"cat"}).matches.value("cat"), learned);
@@ -1375,11 +1405,14 @@ private slots:
         resolve(tb, {"sky", "gone"});
         const qsizetype asked = site.asked().size();
         std::optional<std::pair<TagMatcher::Matches, QStringList>> out;
+        TagMatcher::Matches old;
         const auto cached = [&](const QStringList &names) {
             out.reset();
             matcher(tb).cached(kBooru, names, nullptr,
-                               [&](const TagMatcher::Matches &known, const QStringList &unknown) {
+                               [&](const TagMatcher::Matches &known, const QStringList &unknown,
+                                   const TagMatcher::Matches &stale) {
                                    out = {known, unknown};
+                                   old = stale;
                                });
             if (!QTest::qWaitFor([&] { return out.has_value(); }, 5000))
                 qFatal("never answered");
@@ -1393,6 +1426,12 @@ private slots:
         QVERIFY(out);
         QCOMPARE(out->first.keys(), QStringList{"sky"});
         QCOMPARE(out->second, QStringList{"gone"});
+        QVERIFY(old.isEmpty());
+        age(tb, TagMatcher::kMatchTtlMs + 1000); // both are: only the match is handed out as such
+        cached({"sky", "gone"});
+        QVERIFY(out->first.isEmpty());
+        QCOMPARE(out->second, (QStringList{"sky", "gone"}));
+        QCOMPARE(old, (TagMatcher::Matches{{"sky", {How::Same, "sky"}}}));
         QCOMPARE(site.asked().size(), asked);
     }
 

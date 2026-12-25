@@ -1,6 +1,6 @@
 # Installing Panbooru on Arch Linux
 
-Panbooru is built from source. It needs Qt 6.8 or newer, which Arch's repositories already provide,
+Panbooru is built from source. It needs Qt 6.12 or newer, which Arch's repositories already provide,
 so no extra Qt installer is required. No server and no network are needed to build or test.
 
 > These steps were written from the project's CMake files and CI setup. They have not been run on a
@@ -10,7 +10,7 @@ so no extra Qt installer is required. No server and no network are needed to bui
 
 ```bash
 sudo pacman -S --needed base-devel git cmake ninja \
-    qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-shadertools \
+    qt6-base qt6-declarative qt6-multimedia qt6-multimedia-ffmpeg qt6-svg qt6-shadertools qt6-imageformats \
     libsecret
 ```
 
@@ -23,6 +23,7 @@ What each group is for:
 | `qt6-declarative` | Qml, Quick and Quick Controls 2. |
 | `qt6-multimedia`, `qt6-multimedia-ffmpeg` | Video and audio playback. `qt6-multimedia-gstreamer` also works as the backend. Install only one. |
 | `qt6-svg`, `qt6-shadertools` | SVG icons and shader compilation. |
+| `qt6-imageformats` | WebP images, which boorus serve. |
 | zlib | Archive import and ZIP export. Already installed with Qt; do not install it by hand (see below). |
 | `libsecret` | Provides the `secret-tool` command the app uses to keep credentials in the system keyring. |
 
@@ -139,7 +140,7 @@ Then start the app with `PANBOORU_DATA_DIR=<new data dir>`.
 
 - **`Could not find a package configuration file provided by "Qt6..."`** — a Qt module is missing.
   The error names it. Map it to its Arch package, for example `Qt6ShaderTools` is `qt6-shadertools`.
-- **Qt version too old** — the project requires Qt 6.8. Run `pacman -Q qt6-base` and update with
+- **Qt version too old** — the project requires Qt 6.12. Run `pacman -Q qt6-base` and update with
   `sudo pacman -Syu`.
 - **Tests fail with a display error** — the test preset already sets `QT_QPA_PLATFORM=offscreen`. If
   you run a test binary by hand, set that variable yourself.

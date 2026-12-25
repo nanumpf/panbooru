@@ -9,8 +9,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QUrl>
@@ -25,6 +28,12 @@ namespace
 constexpr qint64 kChunk = 1024 * 1024;
 
 } // namespace
+
+/// The files being written, case-folded: a name is chosen before anything exists under it.
+struct Downloader::Targets {
+    QMutex mutex;
+    QSet<QString> paths;
+};
 
 double Download::progress() const
 {
@@ -57,7 +66,7 @@ void Download::cancel()
 }
 
 Downloader::Downloader(panbooru::backend::Backend *backend, QObject *parent)
-    : QObject(parent), m_backend(backend)
+    : QObject(parent), m_backend(backend), m_targets(std::make_shared<Targets>())
 {
     m_directory = defaultDirectory();
 }
@@ -149,13 +158,15 @@ void Downloader::copyFile(Download *d, const QString &source)
         name += QLatin1Char('.') + suffix;
     const QString directory = d->m_directory;
     const auto abort = d->m_abort;
+    const auto targets = m_targets;
     d->m_name = name;
     d->m_received = 0;
     d->m_total = QFileInfo(source).size();
     emit d->changed();
     QThreadPool::globalInstance()->start([=] {
         QDir().mkpath(directory);
-        const QString target = uniquePath(directory, name);
+        std::shared_ptr<void> hold;
+        const QString target = claimPath(targets, directory, name, &hold);
         const QString part = target + QStringLiteral(".part");
         QString failure;
         QFile in(source);
@@ -223,7 +234,8 @@ Download *Downloader::exportItems(const QJsonValue &body, const QString &suggest
         d->m_name += QStringLiteral(".zip");
     d->m_omitted = 0;
     QDir().mkpath(d->m_directory);
-    const QString dest = uniquePath(d->m_directory, d->m_name);
+    std::shared_ptr<void> hold;
+    const QString dest = claimPath(m_targets, d->m_directory, d->m_name, &hold);
     d->m_name = QFileInfo(dest).fileName();
     QPointer<Download> guard(d);
     const auto abort = d->m_abort;
@@ -249,7 +261,8 @@ Download *Downloader::exportItems(const QJsonValue &body, const QString &suggest
             guard->m_received = guard->m_total = o.bytes;
             guard->settle(Download::State::Finished);
         },
-        [abort] { return abort->load(); });
+        // The export keeps this until its file is in place, cancelled or not.
+        [abort, hold] { return abort->load(); });
     return d;
 }
 
@@ -330,7 +343,24 @@ QString Downloader::fileNameFromDisposition(const QByteArray &header)
     return b.hasMatch() ? sanitizeFileName(b.captured(1)) : QString();
 }
 
-QString Downloader::uniquePath(const QString &directory, const QString &fileName)
+QString Downloader::claimPath(const std::shared_ptr<Targets> &targets, const QString &directory,
+                              const QString &fileName, std::shared_ptr<void> *hold)
+{
+    QMutexLocker lock(&targets->mutex);
+    const QString path = uniquePath(directory, fileName, [&](const QString &candidate) {
+        return targets->paths.contains(candidate.toCaseFolded());
+    });
+    const QString key = path.toCaseFolded();
+    targets->paths.insert(key);
+    *hold = std::shared_ptr<void>(nullptr, [targets, key](void *) {
+        QMutexLocker lock(&targets->mutex);
+        targets->paths.remove(key);
+    });
+    return path;
+}
+
+QString Downloader::uniquePath(const QString &directory, const QString &fileName,
+                               const std::function<bool(const QString &path)> &taken)
 {
     const QFileInfo base(fileName);
     for (int n = 0;; ++n) {
@@ -342,7 +372,7 @@ QString Downloader::uniquePath(const QString &directory, const QString &fileName
                       .arg(n)
                       .arg(base.suffix().isEmpty() ? QString() : QLatin1Char('.') + base.suffix());
         const QString path = QDir(directory).filePath(candidate);
-        if (!QFileInfo::exists(path))
+        if (!QFileInfo::exists(path) && !(taken && taken(path)))
             return path;
     }
 }

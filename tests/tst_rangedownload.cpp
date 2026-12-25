@@ -282,6 +282,47 @@ private slots:
         QCOMPARE(requests.last().header("range"), QByteArray("bytes=102400-307199"));
     }
 
+    // G43: one range answered with the whole file (a CDN edge that missed its cache) by a server
+    // that honours ranges otherwise: the video still arrives.
+    void oneAnswerWithoutARangeDoesNotEndTheDownload()
+    {
+        const QByteArray all = pattern(RangeDownload::kSegment + 1024 * 1024);
+        const QByteArray second = "bytes=" + QByteArray::number(RangeDownload::kSegment) + "-";
+        bool missed = false;
+        FakeHttpServer server([&](const FakeRequest &request) {
+            if (!missed && request.header("range").startsWith(second)) {
+                missed = true;
+                FakeResponse whole;
+                whole.headers = {{"Content-Type", "video/mp4"}};
+                whole.body = all;
+                return whole;
+            }
+            return serveWithRange(request, all);
+        });
+        GelbooruFetcher fetcher;
+        fetcher.setTestHostOverride("img3.gelbooru.com", QUrl(server.baseUrl()));
+        Run run;
+        RangeDownload d(&fetcher, QUrl("https://img3.gelbooru.com/images/0a/1b/x.mp4"), newPath());
+        d.setTestRetryMs(1);
+        d.start(run.callbacks());
+        QTRY_VERIFY_WITH_TIMEOUT(missed, 10000);
+        QElapsedTimer waited;
+        waited.start();
+        const auto fromStart = [&] {
+            qsizetype n = 0;
+            for (const FakeRequest &r : withoutWarmUps(server.requests()))
+                n += r.header("range").startsWith("bytes=0-") ? 1 : 0;
+            return n;
+        };
+        // Starting over once or twice is fine; again and again is not.
+        while (!run.ended && fromStart() < 6 && waited.elapsed() < 20000)
+            QTest::qWait(5);
+        QVERIFY2(run.ended, qPrintable(QStringLiteral("asked for the start %1 times, has %2 of %3 bytes")
+                                           .arg(fromStart()).arg(run.have).arg(all.size())));
+        QVERIFY2(run.result.ok(), qPrintable(run.result.errorCode));
+        QVERIFY(read(d.path()) == all);
+    }
+
     void silentAndAbortedRequestsEnd()
     {
         FakeHttpServer server([](const FakeRequest &) {

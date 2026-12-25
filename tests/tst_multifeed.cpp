@@ -156,6 +156,41 @@ private slots:
         QCOMPARE(FakeSite::tagsOf(fx.s.server.requests().first()), QString("cat sort:id:asc"));
     }
 
+    // G45: a sort typed in the search text orders the boorus' answers, so the feed follows it as it
+    // follows the Order filter: oldest first by date, scores in turns (they aren't comparable).
+    void typedSortOrdersTheFeed_data()
+    {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QStringList>("expected");
+        // The sites answer sort:id:asc from the end of their list, and any other order as listed.
+        QTest::newRow("oldest") << "sort:id:asc"
+                                << QStringList{"t:21", "s:11", "t:22", "s:12"};
+        QTest::newRow("score") << "sort:score"
+                               << QStringList{"s:12", "t:22", "s:11", "t:21"};
+    }
+    void typedSortOrdersTheFeed()
+    {
+        QFETCH(QString, typed);
+        QFETCH(QStringList, expected);
+        Fixture fx;
+        fx.s.posts = {{12, "a", 30}, {11, "b", 10}};
+        fx.t.posts = {{22, "c", 20}, {21, "d", 5}};
+        if (typed == "sort:score") // best first: t's best post is older than everything of s
+            fx.t.posts = {{22, "c", 1}, {21, "d", 50}};
+        MultiFeed::Config config = fx.config();
+        config.query = "cat " + typed;
+        MultiFeed feed(&fx.source, config);
+        feed.setWaitMs(kNever);
+        Recorder seen(feed);
+        feed.start();
+        QTRY_VERIFY_WITH_TIMEOUT(feed.ended(), kLong);
+        QCOMPARE(FakeSite::tagsOf(fx.s.server.requests().first()), config.query);
+        QCOMPARE(FakeSite::tagsOf(fx.t.server.requests().first()), config.query);
+        for (QString &key : expected)
+            key.replace("s:", fx.s.id + ':').replace("t:", fx.t.id + ':');
+        QCOMPARE(ids(seen.posts), expected);
+    }
+
     // With the real wait: the first screen comes without the slow booru, whose newer posts go
     // below it.
     void slowBooruJoinsBelow()

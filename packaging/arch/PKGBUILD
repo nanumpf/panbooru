@@ -15,7 +15,7 @@ pkgdesc='Native booru library app: local library, Gelbooru source, media and job
 arch=(x86_64 aarch64)
 url='https://github.com/nanumpf/panbooru'
 license=(custom)
-depends=(qt6-base qt6-declarative qt6-multimedia qt6-svg zlib libsecret)
+depends=(qt6-base qt6-declarative qt6-multimedia qt6-svg qt6-imageformats zlib libsecret)
 makedepends=(cmake ninja git qt6-shadertools)
 optdepends=('qt6-multimedia-ffmpeg: video and audio playback (or qt6-multimedia-gstreamer)'
             'gnome-keyring: Secret Service provider for stored credentials'
