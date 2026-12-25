@@ -39,12 +39,25 @@ public:
         QByteArray body;
     };
     QList<Pending> pending;
+    /// The next this many requests are refused as the real fetcher does in its backoff
+    /// (RATE_LIMITED, wait `rateLimitWaitMs`).
+    int rateLimitedRequests = 0;
+    qint64 rateLimitWaitMs = 0;
 
     void fetch(const QUrl &url, panbooru::backend::FetchKind, QObject *context, Done done, qint64) override
     {
         const QUrlQuery query(url);
         requests.append(query);
         urls.append(url);
+        if (rateLimitedRequests > 0) {
+            --rateLimitedRequests;
+            panbooru::backend::FetchResult r;
+            r.status = 429;
+            r.errorCode = QStringLiteral("RATE_LIMITED");
+            r.retryAfterMs = rateLimitWaitMs;
+            QTimer::singleShot(0, context, [done = std::move(done), r] { done(r); });
+            return;
+        }
         const auto body = handler ? handler(query) : std::optional<QByteArray>();
         if (!body)
             return;

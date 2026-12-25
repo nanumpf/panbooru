@@ -7,12 +7,16 @@ namespace panbooru::backend
 class AlbumService;
 }
 
+#include <QHash>
 #include <QJSValue>
 #include <QObject>
 #include <QQmlEngine>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
+
+#include <deque>
+#include <memory>
 
 #include "libraryutil.h"
 
@@ -89,6 +93,14 @@ public:
     /// `[{itemId, src, available, mediaRef, tags}]` with the post's fields a file name can show (`id`,
     /// `mediaType`, `md5`, ...). It asks with the search's rating, media, order and booru, but not
     /// its posted days, which have to be resolved first. Random always samples the same sequence.
+    /// `src` is the booru's own small preview when it has one, never the original file.
+    /// The page asks for every saved search at once: the searches go out
+    /// `kMaxPreviewRequests` at a time, one the booru turns away as rate limited is asked again
+    /// once its wait is over, and the same search asked twice is sent once. A sample is kept for
+    /// `kPreviewTtlMs` (until the workspace's safe mode or blacklist changes): asked again, it
+    /// answers at once, so the page shows covers at once when it is opened again, and the search
+    /// is still sent; `callback` is called a second time only if the first results changed. A
+    /// failed search answers `[]` (not after a kept sample) and is not kept.
     /// `callback(picks)`.
     Q_INVOKABLE void loadPreview(const QVariantMap &search, const QJSValue &callback);
     void loadPreview(const QVariantMap &search, std::function<void(const QVariantList &)> done);
@@ -102,10 +114,43 @@ protected:
     panbooru::backend::AlbumService *albumService() const;
 
 private:
+    static constexpr int kMaxPreviewRequests = 2;
+    static constexpr qint64 kPreviewTtlMs = 10 * 60 * 1000;
+    /// The longest one preview waits for rate limits in all before it answers `[]`.
+    static constexpr qint64 kMaxPreviewWaitMs = 3 * 60 * 1000;
+
+    using PreviewDone = std::function<void(const QVariantList &)>;
+    struct PreviewWaiter {
+        PreviewDone done;
+        QVariantList shown; ///< the kept sample it was answered with
+        bool answered = false;
+    };
+    struct PreviewJob {
+        QString key;
+        QString booru;
+        QString query;
+        QStringList ratings;
+        QList<PreviewWaiter> waiting;
+        qint64 waitedMs = 0;
+    };
+    struct CachedPreview {
+        QVariantList picks;
+        qint64 at = 0;
+    };
+
     void setSearches(const QVariantList &list);
+    void sendPreviews();
+    void finishPreview(const std::shared_ptr<PreviewJob> &job, const QVariantList &picks, bool keep);
 
     QVariantList m_searches;
     SavedSearchesModel *m_model;
     QTimer m_debounce;
     bool m_loaded = false;
+
+    std::deque<std::shared_ptr<PreviewJob>> m_previewQueue;
+    QHash<QString, std::shared_ptr<PreviewJob>> m_previewJobs; ///< queued or out, by key
+    QHash<QString, CachedPreview> m_previewCache;
+    int m_previewsOut = 0;
+    /// Runs while the booru's rate limit lasts; nothing is sent meanwhile.
+    QTimer m_previewPause;
 };

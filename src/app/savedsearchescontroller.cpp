@@ -7,8 +7,12 @@
 #include "core/exploresearch.h"
 #include "removalscontroller.h"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRandomGenerator>
+
+#include <algorithm>
 
 using namespace panbooru::app;
 namespace backend = panbooru::backend;
@@ -41,6 +45,8 @@ SavedSearchesController::SavedSearchesController(QObject *parent)
         refresh([](const Result &) {});
         emit contentChanged();
     });
+    m_previewPause.setSingleShot(true);
+    connect(&m_previewPause, &QTimer::timeout, this, &SavedSearchesController::sendPreviews);
 }
 
 SavedSearchesController::SavedSearchesController(panbooru::backend::Backend *backend, QObject *parent) : SavedSearchesController(parent)
@@ -60,6 +66,9 @@ void SavedSearchesController::backendChanged()
             // "blacklist": covers mark blacklisted faces with the current list.
             if (kind == QLatin1String("saved") || kind == QLatin1String("blacklist"))
                 m_debounce.start();
+            // The booru's answers leave out what safe mode and the blacklist hide.
+            if (kind == QLatin1String("safeMode") || kind == QLatin1String("blacklist"))
+                m_previewCache.clear();
         });
 }
 
@@ -194,8 +203,7 @@ void SavedSearchesController::loadPage(const QJSValue &callback)
     loadPage(library::jsDone(this, callback));
 }
 
-void SavedSearchesController::loadPreview(const QVariantMap &search,
-                                          std::function<void(const QVariantList &)> done)
+void SavedSearchesController::loadPreview(const QVariantMap &search, PreviewDone done)
 {
     const panbooru::core::SearchFilters filters = panbooru::core::filtersFromMap(search);
     const QString query =
@@ -203,40 +211,114 @@ void SavedSearchesController::loadPreview(const QVariantMap &search,
     QStringList lower;
     for (const QString &rating : filters.rating)
         lower.append(rating.toLower());
-    auto *source = service<backend::SourceService>();
-    if (!source)
+    const QString key = filters.booru + QLatin1Char('\n') + query + QLatin1Char('\n') +
+                        lower.join(QLatin1Char(','));
+    // A kept sample answers at once; the search is still asked again, and answers a second
+    // time only if its first results changed.
+    QVariantList shown;
+    bool answered = false;
+    if (const auto hit = m_previewCache.constFind(key); hit != m_previewCache.cend()) {
+        if (QDateTime::currentMSecsSinceEpoch() - hit->at < kPreviewTtlMs) {
+            shown = hit->picks;
+            answered = true;
+            QMetaObject::invokeMethod(this, [done, shown] { done(shown); },
+                                      Qt::QueuedConnection);
+        } else {
+            m_previewCache.erase(hit);
+        }
+    }
+    if (const auto same = m_previewJobs.constFind(key); same != m_previewJobs.cend()) {
+        (*same)->waiting.append({std::move(done), shown, answered});
         return;
-    source->searchOn(filters.booru, query, lower, 0, std::nullopt,
-                     replyOn(this, [done = std::move(done)](const Result &r) {
-                 QVariantList picks;
-                 if (r.ok) {
-                     QStringList seen;
-                     for (const QJsonValue &v : r.data.toObject().value("posts").toArray()) {
-                         const QJsonObject p = v.toObject();
-                         const QString id = p.value("id").toString();
-                         if (id.isEmpty() || seen.contains(id))
-                             continue;
-                         seen.append(id);
-                         const QString ref = p.value("mediaRef").toString();
-                         QVariantMap pick{
-                             {"itemId", id},
-                             {"src", ref.isEmpty() ? QVariant()
-                                                   : QVariant(QStringLiteral("/api/media/") + ref
-                                                              + QStringLiteral("?recipe=thumb"))},
-                             {"available", !ref.isEmpty()},
-                             {"mediaRef", ref},
-                             {"tags", p.value("tags").toArray().toVariantList()}};
-                         // What the download sheet's example file names are made of.
-                         for (const char *key :
-                              {"id", "mediaType", "md5", "rating", "score", "width", "height"})
-                             if (p.contains(QLatin1String(key)))
-                                 pick.insert(QLatin1String(key),
-                                             p.value(QLatin1String(key)).toVariant());
-                         picks.append(pick);
-                     }
-                 }
-                 done(picks);
-             }));
+    }
+    auto job = std::make_shared<PreviewJob>();
+    job->key = key;
+    job->booru = filters.booru;
+    job->query = query;
+    job->ratings = lower;
+    job->waiting.append({std::move(done), shown, answered});
+    m_previewJobs.insert(key, job);
+    m_previewQueue.push_back(job);
+    sendPreviews();
+}
+
+void SavedSearchesController::sendPreviews()
+{
+    auto *source = service<backend::SourceService>();
+    while (!m_previewPause.isActive() && m_previewsOut < kMaxPreviewRequests &&
+           !m_previewQueue.empty()) {
+        const std::shared_ptr<PreviewJob> job = m_previewQueue.front();
+        m_previewQueue.pop_front();
+        if (!source) {
+            finishPreview(job, {}, false);
+            continue;
+        }
+        ++m_previewsOut;
+        source->searchOn(job->booru, job->query, job->ratings, 0, std::nullopt,
+                         replyOn(this, [this, job](const Result &r) {
+            --m_previewsOut;
+            if (!r.ok && r.code == QLatin1String("RATE_LIMITED")) {
+                // Every request is refused until the wait is over: hold the queue till then
+                // and ask again first.
+                const qint64 wait =
+                    std::clamp<qint64>(qint64(r.extra.value("retryAfterMs").toDouble()), 250,
+                                       60 * 1000) +
+                    QRandomGenerator::global()->bounded(250);
+                if (job->waitedMs + wait <= kMaxPreviewWaitMs) {
+                    job->waitedMs += wait;
+                    m_previewQueue.push_front(job);
+                    if (!m_previewPause.isActive() || m_previewPause.remainingTime() < wait)
+                        m_previewPause.start(int(wait));
+                    return;
+                }
+            }
+            QVariantList picks;
+            if (r.ok) {
+                QStringList seen;
+                for (const QJsonValue &v : r.data.toObject().value("posts").toArray()) {
+                    const QJsonObject p = v.toObject();
+                    const QString id = p.value("id").toString();
+                    if (id.isEmpty() || seen.contains(id))
+                        continue;
+                    seen.append(id);
+                    const QString ref = p.value("mediaRef").toString();
+                    // The booru's small preview, as Explore's tiles show it (MediaLogic::thumbPath):
+                    // a thumbnail of the original would download the whole file, and a video's
+                    // has no still at all.
+                    const QString preview = p.value("previewRef").toString();
+                    const QString face = !preview.isEmpty() && preview != ref ? preview : ref;
+                    QVariantMap pick{
+                        {"itemId", id},
+                        {"src", face.isEmpty() ? QVariant()
+                                               : QVariant(QStringLiteral("/api/media/") + face
+                                                          + QStringLiteral("?recipe=thumb"))},
+                        {"available", !ref.isEmpty()},
+                        {"mediaRef", ref},
+                        {"tags", p.value("tags").toArray().toVariantList()}};
+                    // What the download sheet's example file names are made of.
+                    for (const char *key :
+                         {"id", "mediaType", "md5", "rating", "score", "width", "height"})
+                        if (p.contains(QLatin1String(key)))
+                            pick.insert(QLatin1String(key),
+                                        p.value(QLatin1String(key)).toVariant());
+                    picks.append(pick);
+                }
+            }
+            finishPreview(job, picks, r.ok);
+            sendPreviews();
+        }));
+    }
+}
+
+void SavedSearchesController::finishPreview(const std::shared_ptr<PreviewJob> &job,
+                                            const QVariantList &picks, bool keep)
+{
+    m_previewJobs.remove(job->key);
+    if (keep)
+        m_previewCache.insert(job->key, {picks, QDateTime::currentMSecsSinceEpoch()});
+    for (const PreviewWaiter &w : std::as_const(job->waiting))
+        if (!w.answered || (keep && picks != w.shown))
+            w.done(picks);
 }
 
 void SavedSearchesController::loadPreview(const QVariantMap &search, const QJSValue &callback)

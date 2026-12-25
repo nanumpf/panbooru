@@ -1,4 +1,8 @@
 #include "librarytestutil.h"
+#include "jobsfakes.h"
+#include "backend/media/mediaref.h"
+#include "backend/source/booruregistry.h"
+#include "core/booruprofile.h"
 #include "savedsearchescontroller.h"
 
 #include <QSignalSpy>
@@ -230,6 +234,103 @@ private slots:
         QCOMPARE(cover.data.toObject().value("cover").toObject().value("slots").toArray().first()
                      .toObject().value("itemId").toString(),
                  QString("safebooru.org:555"));
+    }
+
+    // A Safebooru backend whose searches answer posts 12 and 11 through `fake`.
+    static FakeFetcher *previewBackend(TestBackend &tb)
+    {
+        for (const auto &profile : panbooru::core::knownBoorus())
+            if (profile.id == "safebooru.org")
+                [&] { QVERIFY(tb.run(&panbooru::backend::BooruRegistry::add, profile, QByteArray()).ok); }();
+        auto fake = std::make_unique<FakeFetcher>();
+        FakeFetcher *raw = fake.get();
+        fake->handler = [](const QUrlQuery &) {
+            return std::optional<QByteArray>(jobstest::booruPostsXml(
+                2, {jobstest::booruPostXml("safebooru.org", 12),
+                    jobstest::booruPostXml("safebooru.org", 11)}));
+        };
+        tb.backend->setFetcher(std::move(fake));
+        return raw;
+    }
+    static QVariantMap previewSearch(int n)
+    {
+        return {{"query", QStringLiteral("tag%1").arg(n)}, {"booru", "safebooru.org"}};
+    }
+
+    // The Saved page asks for every search's preview at once. Sent all together, Gelbooru turns
+    // most of them away (HTTP 429) and the covers stay empty: they go out a few at a time.
+    void previewsGoOutAFewAtATime()
+    {
+        TestBackend tb;
+        FakeFetcher *fake = previewBackend(tb);
+        fake->hold = true;
+        SavedSearchesController saved(tb.backend.get());
+        constexpr int searches = 7;
+        int answered = 0;
+        for (int i = 0; i < searches; ++i)
+            saved.loadPreview(previewSearch(i), [&](const QVariantList &p) {
+                QCOMPARE(p.size(), 2);
+                ++answered;
+            });
+        QTest::qWait(20);
+        QCOMPARE(fake->requests.size(), 2);
+        while (answered < searches) {
+            QVERIFY(fake->pending.size() <= 2);
+            fake->flush();
+            QTest::qWait(5);
+        }
+        QCOMPARE(fake->requests.size(), searches);
+
+        // Opened again: the kept samples answer at once. The searches are still asked, a few at
+        // a time, and unchanged results answer nothing more.
+        int again = 0;
+        for (int i = 0; i < searches; ++i)
+            saved.loadPreview(previewSearch(i), [&](const QVariantList &p) {
+                QCOMPARE(p.size(), 2);
+                ++again;
+            });
+        QTRY_COMPARE(again, searches);
+        QCOMPARE(fake->requests.size(), searches + 2);
+        fake->hold = false;
+        fake->flush();
+        QTRY_COMPARE(fake->requests.size(), 2 * searches);
+        QTest::qWait(20);
+        QCOMPARE(again, searches);
+    }
+
+    // A preview the booru turns away as rate limited is asked again once the wait is over.
+    void rateLimitedPreviewIsAskedAgain()
+    {
+        TestBackend tb;
+        FakeFetcher *fake = previewBackend(tb);
+        fake->rateLimitedRequests = 1;
+        fake->rateLimitWaitMs = 10;
+        SavedSearchesController saved(tb.backend.get());
+        QVariantList picks;
+        bool done = false;
+        saved.loadPreview(previewSearch(0), [&](const QVariantList &p) { picks = p; done = true; });
+        QTRY_VERIFY(done);
+        QCOMPARE(picks.size(), 2);
+        QCOMPARE(fake->requests.size(), 2);
+    }
+
+    // A face not in the library is drawn from the booru's small preview, as in Explore, never
+    // from a thumbnail of the original file (the whole file would be downloaded first).
+    void previewFacesUseTheBoorusPreview()
+    {
+        TestBackend tb;
+        previewBackend(tb);
+        SavedSearchesController saved(tb.backend.get());
+        QVariantList picks;
+        saved.loadPreview(previewSearch(0), [&](const QVariantList &p) { picks = p; });
+        QTRY_COMPARE(picks.size(), 2);
+        const QVariantMap first = picks.first().toMap();
+        const QString preview = panbooru::backend::MediaRef::remote(
+            QUrl("https://safebooru.org/thumbnails/1/thumbnail_12.jpg"));
+        QCOMPARE(first.value("src").toString(),
+                 QStringLiteral("/api/media/") + preview + QStringLiteral("?recipe=thumb"));
+        QCOMPARE(first.value("mediaRef").toString(),
+                 panbooru::backend::MediaRef::remote(QUrl("https://safebooru.org/images/1/12.jpg")));
     }
 
     void invalidInput()
