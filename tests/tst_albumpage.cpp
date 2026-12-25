@@ -283,6 +283,81 @@ Window {
         QCOMPARE(scene.view()->property("viewerIndex").toInt(), -1);
     }
 
+    // G70: the album picker takes the open post out of the album it is viewed in. The viewer stays
+    // on that post while the picker is open, so another album gets the post on screen, and goes on
+    // once the picker closes.
+    void pickerKeepsItsPostOnScreen_data()
+    {
+        QTest::addColumn<int>("count");
+        QTest::addColumn<int>("opened");
+        QTest::newRow("in the middle") << 3 << 1;
+        QTest::newRow("the last") << 3 << 2;
+        QTest::newRow("the only one") << 1 << 0;
+    }
+    void pickerKeepsItsPostOnScreen()
+    {
+        QFETCH(int, count);
+        QFETCH(int, opened);
+        QTest::failOnWarning(QRegularExpression("TypeError|callback error|Binding loop"));
+        Scene scene;
+        AlbumsController albums(scene.tb.backend.get());
+        const auto create = [&](const QString &name) {
+            return await([&](auto cb) { albums.createAlbum(name, cb); })
+                .data.toObject().value("id").toString();
+        };
+        const QString here = create("Here"), other = create("Other");
+        for (int i = 0; i < count; ++i) {
+            const QString item = makeItem(scene.tb, QString::number(500 + i), QString("p%1.jpg").arg(i));
+            storeOriginal(scene.tb, item);
+            QVERIFY(await([&](auto cb) { albums.addPost(here, {{"itemId", item}}, cb); }).ok);
+        }
+        scene.go("album", here);
+        QTRY_COMPARE(scene.posts().size(), count);
+        scene.open(opened);
+        const QStringList before = scene.posts();
+        const QString post = scene.shownId();
+        QCOMPARE(post, before.at(opened));
+        QMetaObject::invokeMethod(scene.viewer(), "openPicker");
+        const QPointer<QObject> picker = scene.viewer()->property("_pickerObj").value<QObject *>();
+        QVERIFY(picker);
+        QTRY_VERIFY(picker->property("opened").toBool() && picker->property("loaded").toBool());
+        const auto toggle = [&](const QString &album) {
+            QMetaObject::invokeMethod(picker, "toggleAlbum", Q_ARG(QVariant, album));
+            QTRY_VERIFY(!picker->property("busy").toBool()
+                        && picker->property("pending").toMap().isEmpty());
+        };
+        const auto stays = [&] {
+            QTest::qWait(50); // what follows the change
+            return scene.viewer() && scene.shownId() == post && picker->property("opened").toBool()
+                && scene.viewer()->property("albumOpen").toBool();
+        };
+        toggle(here);
+        QTRY_COMPARE(scene.posts().size(), count - 1);
+        QVERIFY(stays());
+        int place = qMin(opened, count - 2);
+        if (opened == 1) { // back in (as the newest, elsewhere in the list), and out again
+            toggle(here);
+            QTRY_COMPARE(scene.posts().size(), count);
+            QVERIFY(stays());
+            place = qMin(int(scene.posts().indexOf(post)), count - 2);
+            toggle(here);
+            QTRY_COMPARE(scene.posts().size(), count - 1);
+        }
+        toggle(other);
+        QVERIFY(stays());
+        const QStringList left = scene.posts();
+        QTest::keyClick(scene.window(), Qt::Key_Escape);
+        QTRY_VERIFY(!picker || !picker->property("visible").toBool());
+        if (left.isEmpty()) {
+            QTRY_VERIFY(!scene.viewer());
+        } else {
+            QTRY_COMPARE(scene.shownId(), left.at(place));
+            QVERIFY(!scene.viewer()->property("albumOpen").toBool());
+        }
+        scene.go("album", other);
+        QTRY_COMPARE(scene.posts(), QStringList{post});
+    }
+
     // G71: taking the last post out of its album from the viewer leads back to the empty album, and
     // an undo restores the post there without opening it (UI Decisions, section 26).
     void undoAfterTheLastPostStaysInTheGallery()

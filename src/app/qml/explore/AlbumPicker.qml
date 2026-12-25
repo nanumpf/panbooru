@@ -42,8 +42,8 @@ Popover {
 
     // The row under the pointer or chosen with Up/Down: index into `entries`, -1 for none.
     property int highlighted: -1
-    // The album the keys chose, "" when the pointer did or none is: the highlight follows it when
-    // the rows are regrouped, so that Enter twice takes the album back out.
+    // The album the keys chose or Enter acted on, "" when the pointer chose or none is: the
+    // highlight follows it when the rows are regrouped, so that Enter twice takes it back out.
     property string _keyAlbum: ""
     // Where the pointer was then: rows that come under it while it rests do not take the highlight.
     property point _restingAt
@@ -71,9 +71,9 @@ Popover {
         const outside = [];
         for (const a of shown) {
             if (!whole && stateOf(a.id) !== Qt.Unchecked)
-                inside.push({ kind: "album", album: a });
+                inside.push({ kind: "album", album: a, inside: true });
             else
-                outside.push({ kind: "album", album: a });
+                outside.push({ kind: "album", album: a, inside: false });
         }
         const out = inside.slice();
         if (inside.length > 0 && outside.length > 0)
@@ -87,11 +87,9 @@ Popover {
 
     onEntriesChanged: {
         list.show(entries);
-        if (_keyAlbum !== "") {
+        if (_keyAlbum !== "")
             highlighted = entries.findIndex(e => e.kind === "album" && e.album.id === _keyAlbum);
-            if (highlighted >= 0)
-                list.positionViewAtIndex(highlighted, ListView.Contain);
-        } else if (highlighted >= entries.length || (highlighted >= 0 && entries[highlighted].kind === "separator"))
+        else if (highlighted >= entries.length || (highlighted >= 0 && entries[highlighted].kind === "separator"))
             highlighted = -1;
     }
     // Typing highlights the first match (after the rows have followed the text).
@@ -282,6 +280,14 @@ Popover {
         else if (e.kind === "album") toggleAlbum(e.album.id);
     }
 
+    /** Enter: acts on the highlighted row, whichever way it was chosen, and follows its album. */
+    function activateHighlighted() {
+        _highlight(highlighted);
+        activate(highlighted);
+        if (highlighted >= 0)
+            list.positionViewAtIndex(highlighted, ListView.Contain);
+    }
+
     // The next row that can be chosen from `from` in direction `dir` (1 or -1); `from` if none.
     function _step(from, dir) {
         for (let i = from + dir; i >= 0 && i < entries.length; i += dir) {
@@ -337,8 +343,8 @@ Popover {
             onTextChanged: root.filterText = text
             Keys.onUpPressed: root.moveHighlight(-1)
             Keys.onDownPressed: root.moveHighlight(1)
-            Keys.onReturnPressed: root.activate(root.highlighted)
-            Keys.onEnterPressed: root.activate(root.highlighted)
+            Keys.onReturnPressed: root.activateHighlighted()
+            Keys.onEnterPressed: root.activateHighlighted()
             Keys.onEscapePressed: event => {
                 // The first Escape clears the field, the next one closes the picker.
                 if (text.length > 0) {
@@ -352,21 +358,38 @@ Popover {
 
         ListView {
             id: list
-            WheelScroller { flickable: list }
+            WheelScroller { id: wheel; flickable: list }
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(contentHeight, 320)
             visible: root.entries.length > 0
             clip: true
             // Set by show(): a new list of rows would otherwise start at its top again.
             model: []
+            /// Shows `rows` with the first album in view that keeps its side of the line where it
+            /// was. By row, not by contentY: ListView only estimates where rows far down are.
             function show(rows) {
-                const y = contentY;
-                model = rows;
-                if (y > 0) {
-                    forceLayout();
-                    contentY = y;
-                    returnToBounds();
+                const old = model, y = contentY;
+                let to = -1, offset = 0;
+                if (contentY > originY) {
+                    for (let i = indexAt(1, contentY + 1); to < 0 && i >= 0 && i < old.length; ++i) {
+                        const row = itemAtIndex(i);
+                        if (!row || row.y >= contentY + height)
+                            break;
+                        if (old[i].kind !== "album")
+                            continue;
+                        to = rows.findIndex(e => e.kind === "album" && e.album.id === old[i].album.id
+                                                 && e.inside === old[i].inside);
+                        offset = contentY - row.y;
+                    }
                 }
+                model = rows;
+                if (to < 0)
+                    return;
+                forceLayout();
+                positionViewAtIndex(to, ListView.Beginning);
+                contentY = itemAtIndex(to).y + offset;
+                returnToBounds();
+                wheel.shift(contentY - y);
             }
             boundsBehavior: Flickable.StopAtBounds
             // A row is the 20 px cover 4 from the left, top and bottom and the name at labelX; the
@@ -383,6 +406,11 @@ Popover {
                     ? root.stateOf(album.id) : Qt.Unchecked
                 readonly property bool hot: root.highlighted === index
                 readonly property bool isTarget: album !== null && root.target.id === album.id
+                /// Clicked: the choice is the pointer's now, not the keys'.
+                function takeOver() {
+                    root._keyAlbum = "";
+                    root.highlighted = rowHover.hovered ? index : -1;
+                }
                 width: ListView.view.width
                 height: kind === "separator" ? root.separatorHeight : root.rowHeight
 
@@ -477,7 +505,10 @@ Popover {
                         }
                     }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    onClicked: root.activate(entry.index)
+                    onClicked: {
+                        entry.takeOver();
+                        root.activate(entry.index);
+                    }
                 }
                 IconButton {
                     id: pickerTarget
@@ -496,7 +527,10 @@ Popover {
                     label: active ? qsTr("Stop quick add") : qsTr("Quick add here")
                     shortcut: Shortcuts.revision >= 0 ? Shortcuts.label("album") : ""
                     iconColor: active ? Theme.green : Theme.textMuted
-                    onClicked: root.armTarget(entry.album)
+                    onClicked: {
+                        entry.takeOver();
+                        root.armTarget(entry.album);
+                    }
                 }
             }
         }

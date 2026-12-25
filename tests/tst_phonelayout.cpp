@@ -957,6 +957,83 @@ private slots:
         QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 4);
     }
 
+    // G75: the same for a row that the pointer highlighted: Enter follows its album too.
+    void enterTwiceOnThePointersRow()
+    {
+        PickerScene scene(6, {1280, 900});
+        QTest::mouseMove(scene.window(), PhoneScene::center(label(scene, scene.rowName(3))).toPoint());
+        QTRY_COMPARE(scene.picker()->property("highlighted").toInt(), 3);
+        const QString chosen = scene.rowName(3);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(100);
+        QCOMPARE(scene.rowName(scene.picker()->property("highlighted").toInt()), chosen);
+        QTest::keyClick(scene.window(), Qt::Key_Return);
+        QTRY_VERIFY(scene.saved());
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList());
+    }
+
+    // G76: after the arrow keys chose a row and the wheel scrolled on, a click leaves the list where
+    // it is, and so does a click far down a long list.
+    void clickingAnAlbumMovesNoOtherRow_data()
+    {
+        QTest::addColumn<int>("count");
+        QTest::addColumn<int>("contentY");
+        QTest::addColumn<bool>("keys");
+        QTest::addColumn<bool>("target");
+        QTest::newRow("after the keys") << 40 << 720 << true << false;
+        QTest::newRow("quick add, after the keys") << 40 << 720 << true << true;
+        QTest::newRow("250 albums") << 250 << 2510 << false << false;
+        QTest::newRow("250 albums, far down") << 250 << 6010 << false << false;
+        QTest::newRow("250 albums, the end") << 250 << 250 * 28 - 320 << false << false;
+    }
+    void clickingAnAlbumMovesNoOtherRow()
+    {
+        QFETCH(int, count);
+        QFETCH(int, contentY);
+        QFETCH(bool, keys);
+        QFETCH(bool, target);
+        PickerScene scene(count, {1280, 900});
+        QQuickItem *list = scene.list();
+        QVERIFY(list);
+        const QPoint at = list->mapToScene({target ? list->width() - 12 : 60, 160}).toPoint();
+        QTest::mouseMove(scene.window(), at);
+        if (keys)
+            QTest::keyClick(scene.window(), Qt::Key_Down);
+        list->setProperty("contentY", contentY);
+        QTest::qWait(50);
+        const auto top = [&](const QString &name) {
+            const QQuickItem *text = label(scene, name);
+            return text ? list->mapFromScene(PhoneScene::center(text)).y() : -1000;
+        };
+        int row = -1;
+        for (int i = 0; i < count && row < 0; ++i)
+            if (qAbs(top(scene.rowName(i)) - 160) <= 14)
+                row = i;
+        QVERIFY(row > 2);
+        const QString chosen = scene.rowName(row), before = scene.rowName(row - 2),
+                      next = scene.rowName(row + 1);
+        const qreal beforeAt = top(before), nextAt = top(next);
+        QTest::mouseClick(scene.window(), Qt::LeftButton, {}, at);
+        const auto stays = [&] {
+            // The rows below close the gap, or those above make room for the row and the line.
+            return qAbs(top(before) - beforeAt) <= 38 && qAbs(top(next) - nextAt) <= 38;
+        };
+        QTRY_COMPARE(scene.albumsWithPost(), QStringList{chosen});
+        QTRY_VERIFY(scene.saved());
+        QTest::qWait(50);
+        QVERIFY2(stays(), qPrintable(QString("%1 to %2").arg(nextAt).arg(top(next))));
+        // Another one, now that the line is there, and back up to the first.
+        QTest::mouseClick(scene.window(), Qt::LeftButton, {}, at);
+        QTRY_COMPARE(scene.albumsWithPost().size(), 2);
+        QTRY_VERIFY(scene.saved());
+        QVERIFY(qAbs(top(before) - beforeAt) <= 2 * 28 + 9 + 1); // both, at the list's end
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        QTest::qWait(50);
+        QVERIFY(label(scene, chosen));
+    }
+
     // G76: the picker stays open to choose several albums; choosing one far down the list leaves
     // the list where it is.
     void choosingAnAlbumKeepsThePickersPlace()

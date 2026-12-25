@@ -22,7 +22,7 @@ behaviour of the button and S) still holds.
 - **Find or create album** is always the first row and has focus when the picker opens (not in
   the phone layout, where it would bring up the keyboard). Typing filters; Up/Down move the
   highlight, Enter acts on it. The highlight goes with the album it acted on, so a second Enter
-  takes the change back; rows that come under a resting pointer do not take it. The first Escape
+  takes the change back, also when the pointer had highlighted the row; rows that come under a resting pointer do not take it. The first Escape
   clears the text, the next closes the picker. While the field has focus, S and Shift+S type
   letters: Escape or the button closes.
 - **Albums the posts are in come first**, then a separator line, then the others. There are no
@@ -42,7 +42,9 @@ behaviour of the button and S) still holds.
 - **In the viewer** the picker offers quick add for the view the viewer was opened from. With a
   quick add album, S and the album button toggle the post in it (the button turns green while
   the post is in it, for Explore posts, and its tooltip names the album); Shift+S always opens
-  the picker. An album that was deleted disarms and opens the picker. "Next after add" (UI
+  the picker. An album that was deleted disarms and opens the picker. In an album or Favorites
+  the viewer stays on its post while the picker is open, even when the picker takes that post out
+  of the album; closing the picker then goes on to the next post. "Next after add" (UI
   Decisions section 6) is not built yet.
 - **Whole-query selections** keep the "Add matching posts" heading and a plain list without
   quick add; choosing an album starts the import.

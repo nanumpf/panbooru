@@ -637,9 +637,10 @@ private slots:
     {
         QFETCH(Qt::KeyboardModifiers, held);
         QTRY_VERIFY_WITH_TIMEOUT(phase().isEmpty() && t() == 1.0, 3000);
-        const auto send = [&](Qt::ScrollPhase phase, int dx, Qt::KeyboardModifiers modifiers) {
+        const double fit = m_host->property("scale").toDouble();
+        const auto send = [&](Qt::ScrollPhase phase, int dx, Qt::KeyboardModifiers modifiers, int dy = 0) {
             const QPointF at(600, 400);
-            QWheelEvent event(at, m_window->mapToGlobal(at), QPoint(dx, 0), QPoint(dx * 2, 0),
+            QWheelEvent event(at, m_window->mapToGlobal(at), QPoint(dx, dy), QPoint(dx * 2, dy * 2),
                               Qt::NoButton, modifiers, phase, true);
             QCoreApplication::sendEvent(m_window.get(), &event);
         };
@@ -650,7 +651,27 @@ private slots:
         }
         QVERIFY(m_host->property("slideX").toDouble() < -50);
         send(Qt::ScrollEnd, 0, held);
+        // The momentum of the flick, a little downwards too and going on after the next post has
+        // landed, is no zoom.
+        send(Qt::ScrollBegin, 0, held);
+        for (int i = 0; i < 60; ++i) {
+            QTest::qWait(10);
+            send(Qt::ScrollMomentum, -15, held, 12);
+        }
+        send(Qt::ScrollEnd, 0, held);
         QTRY_COMPARE_WITH_TIMEOUT(m_host->property("slideX").toDouble(), 0.0, 3000);
+        QTRY_VERIFY(!m_host->property("zoomMoving").toBool());
+        QCOMPARE(m_host->property("scale").toDouble(), fit);
+        // A scroll with Cmd/Ctrl held from the start still zooms, its momentum too.
+        if (held != Qt::ControlModifier)
+            return;
+        send(Qt::ScrollBegin, 0, held);
+        send(Qt::ScrollUpdate, 0, held, 12);
+        QTRY_VERIFY(!m_host->property("zoomMoving").toBool());
+        const double scrolled = m_host->property("scale").toDouble();
+        QVERIFY(scrolled > fit);
+        send(Qt::ScrollMomentum, 0, held, 12);
+        QTRY_VERIFY(m_host->property("scale").toDouble() > scrolled);
     }
 
     // A viewer shows only the post it was opened on: not the first post or the one viewed

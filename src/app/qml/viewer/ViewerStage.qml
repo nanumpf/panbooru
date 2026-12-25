@@ -29,6 +29,9 @@ Item {
     /// A trackpad swipe holds the post: its wheel events are the viewer's until the fingers lift,
     /// whatever keys go down meanwhile.
     property bool swiping: false
+    onSwipingChanged: if (swiping) _swiped = true
+    /// The last scroll was a swipe: what momentum still comes is the swipe's.
+    property bool _swiped: false
     /// A plain wheel event at the initial zoom (or on a video / blurred post): swipe or step.
     signal navigateWheel(var event)
     /// Phone layout: one tap (never the first of a double tap).
@@ -444,7 +447,13 @@ Item {
         WheelHandler {
             acceptedModifiers: Qt.ControlModifier
             enabled: !root.swiping
-            onWheel: event => zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y)
+            onWheel: event => {
+                // The momentum after a swipe may begin with a ScrollBegin of its own.
+                if (event.phase === Qt.ScrollUpdate || event.phase === Qt.NoScrollPhase)
+                    root._swiped = false;
+                if (!root._swiped)
+                    zoomCtl.wheel(point.position.x, point.position.y, -event.angleDelta.y);
+            }
         }
     }
     // --- phone layout: taps and swipes, on every kind of post -------------------------------

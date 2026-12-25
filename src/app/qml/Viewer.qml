@@ -136,7 +136,10 @@ FocusScope {
         _startPending = false;
         showIndex(index);
     }
-    onIndexChanged: if (!_startPending) showIndex(index)
+    onIndexChanged: if (!_startPending && !_pickerHolds) showIndex(index)
+    /// The album picker is open over a library post: the viewer stays on that post, also when the
+    /// picker takes it out of the list, so that every click in it acts on the post on screen.
+    readonly property bool _pickerHolds: albumOpen && library
     onPostsChanged: {
         if (!current) {
             if (!_startPending)
@@ -157,8 +160,9 @@ FocusScope {
     /// The open post left the list other than through removeCurrent (its heart, the album picker, or
     /// another Explore view's list came in): on to the post in its place, as after a removal. An
     /// emptied collection closes the viewer; Explore's list is also empty while its view loads.
+    /// With the picker open it waits until that closes.
     function _leaveGonePost() {
-        if (!_alive || !current || removing || closing || indexOfId(current.id) >= 0)
+        if (!_alive || !current || removing || closing || _pickerHolds || indexOfId(current.id) >= 0)
             return;
         const i = Math.min(index, posts.length - 1);
         if (i >= 0)
@@ -204,7 +208,7 @@ FocusScope {
     }
 
     function onCurrentShown() {
-        albumOpen = false;
+        closePicker(); // it is for the post before
         refreshTags();
         probeFileSize();
         prefetch();
@@ -576,8 +580,7 @@ FocusScope {
             return;
         const picker = _picker();
         if (picker && picker.opened) {
-            picker.close();
-            albumOpen = false;
+            closePicker();
             return;
         }
         if (!full && quickTargetId !== "") {
@@ -603,6 +606,11 @@ FocusScope {
         picker.openFor(chrome.albumButton, [_dragCurrent()], { viewId: viewKey });
         albumOpen = true;
     }
+    function closePicker() {
+        if (_pickerObj && _pickerObj.visible)
+            _pickerObj.close();
+        albumOpen = false;
+    }
     property var _pickerObj: null
     function _pickerComponent() {
         const c = Qt.createComponent("Panbooru", "AlbumPicker");
@@ -614,7 +622,10 @@ FocusScope {
             if (c) {
                 _pickerObj = c.createObject(root);
                 if (_pickerObj && _pickerObj.closed)
-                    _pickerObj.closed.connect(function () { root.albumOpen = false; });
+                    _pickerObj.closed.connect(function () {
+                        root.albumOpen = false;
+                        root._leaveGonePost();
+                    });
             }
         }
         return _pickerObj;
@@ -1032,9 +1043,7 @@ FocusScope {
             morphAnim.stop();
         handoff.stop();
         morphLayer.opacity = 1;
-        if (_pickerObj && _pickerObj.opened)
-            _pickerObj.close();
-        albumOpen = false;
+        closePicker();
         cancelSwipe();
         closing = true;
         chromeIn = false;
