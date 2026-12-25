@@ -48,7 +48,8 @@ FocusScope {
     readonly property var orderedIds: posts.map(p => p.id)
     readonly property bool selecting: Selection.revision >= 0 && Selection.snapshot(selectionKey).active
     readonly property int selectedCount: Selection.revision >= 0 ? Selection.selectedIds(selectionKey, orderedIds).length : 0
-    readonly property bool hasQueued: items.some(i => i.availability === "queued")
+    // Posts the filters let through whose original is still on its way.
+    readonly property bool hasQueued: filtered(items).some(i => i.availability === "queued")
     property int _requestSeq: 0
     property bool _fromTop: false           // the search being loaded starts at its first posts
 
@@ -309,8 +310,6 @@ FocusScope {
     }
 
     readonly property Item galleryItem: gallery.item
-    // The last post left while it was open: the viewer is on the one before it now.
-    onPostsChanged: if (viewerIndex >= posts.length && posts.length > 0) viewerIndex = posts.length - 1
     // Keep the gallery on the viewer's post so the close morph lands on a visible tile.
     onViewerIndexChanged: {
         if (viewerIndex >= 0 && gallery.item)
@@ -602,7 +601,7 @@ FocusScope {
         if (searched && query.trim() !== "")
             return qsTr("No results");
         if (items.length > 0)
-            return qsTr("Images appear here after they download.");
+            return hasQueued ? qsTr("Images appear here after they download.") : qsTr("No results");
         return isAlbum ? qsTr("No posts in this album.") : qsTr("No favorites yet");
     }
 
@@ -654,7 +653,8 @@ FocusScope {
             gallery: view.galleryItem
             keyForward: [view]
             posts: view.posts
-            index: Math.min(view.viewerIndex, view.posts.length - 1)
+            // Not kept inside the list: when the last post leaves it, the viewer picks the next one.
+            index: view.viewerIndex
             source: view.kind
             albumId: view.albumId
             viewKey: view.selectionKey

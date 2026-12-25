@@ -18,6 +18,7 @@ namespace
 constexpr const char *kApp = R"(
     readonly property bool ready: Workspace.phase === "ready"
     readonly property string removalId: Library.removalId
+    readonly property int layers: Layers.depth
     property int dropped: 0
     property int removed: 0
     function start() { Router.go("explore"); Workspace.createWorkspace("Explore", false); }
@@ -168,6 +169,31 @@ private slots:
         QTRY_COMPARE(scene.favorites(removed), 1);
         QCOMPARE(scene.members(album), 0);
         QCOMPARE(scene.favorites(added), 1);
+    }
+
+    // G101: with posts selected in Explore, the keys act on the selection too: S opens the
+    // picker for it, W takes both out of the favorites.
+    void keysActOnTheSelection()
+    {
+        ExploreScene scene;
+        const QStringList items{makeItem(scene.backend(), "101", "a.jpg"),
+                                makeItem(scene.backend(), "102", "b.jpg")};
+        scene.show({ExploreScene::post(101), ExploreScene::post(102), ExploreScene::post(103)});
+        QTRY_VERIFY(scene.favorite("101") && scene.favorite("102"));
+        for (const char *id : {"101", "102"}) {
+            QVERIFY(scene.hover(id));
+            QTest::mouseClick(scene.window(), Qt::LeftButton, Qt::ControlModifier,
+                              PhoneScene::center(scene.tile(id)).toPoint());
+            QTRY_VERIFY(scene.tile(id)->property("selected").toBool());
+        }
+        const auto layers = [&] { return scene.window()->property("layers").toInt(); };
+        QTRY_COMPARE(layers(), 1);
+        scene.key(Qt::Key_S);
+        QTRY_COMPARE(layers(), 2);
+        scene.key(Qt::Key_Escape);
+        QTRY_COMPARE(layers(), 1);
+        scene.key(Qt::Key_W);
+        QTRY_VERIFY(scene.favorites(items[0]) == 0 && scene.favorites(items[1]) == 0);
     }
 
     // G102: a view restored with more than 200 posts knows the favorites among all of them.
