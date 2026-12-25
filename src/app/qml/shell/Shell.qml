@@ -191,8 +191,8 @@ QtObject {
             if (Router.page !== "explore")
                 Router.go("explore");
         } else if (r.kind === "album") {
-            Library.openAlbum(r.id, function (ok) {
-                if (ok) Router.go("album", { id: r.id });
+            Library.openAlbum(r.id, function (exists) {
+                if (exists) Router.go("album", { id: r.id });
             });
         }
     }

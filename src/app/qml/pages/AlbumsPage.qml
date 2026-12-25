@@ -139,8 +139,8 @@ Item {
 
     // ---- actions ----
     function open(id) {
-        Library.openAlbum(id, function (ok) {
-            if (ok) Router.go("album", { id: id });
+        Library.openAlbum(id, function (exists) {
+            if (exists) Router.go("album", { id: id });
             else Toasts.show(qsTr("Album could not be opened"), { tone: "info" });
         });
     }

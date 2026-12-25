@@ -255,6 +255,8 @@ Window {
     readonly property bool safe: Workspace.safeMode
     function createWorkspace(name, safe) { Workspace.createWorkspace(name, safe); }
     function openWorkspace(id) { Workspace.openWorkspace(id); }
+    function reopen(id) { Workspace.closeTemporaryAlbum(id); Shell.reopenClosed(); }
+    readonly property string route: Router.page + " " + (Router.params.id || "")
     readonly property string removal: Library.removalId || ""
     Loader {
         objectName: "loader"
@@ -505,6 +507,45 @@ Window {
         QVERIFY2(scene.route() == "album", qPrintable("still on " + scene.route() + ": " + scene.toast()));
         QTRY_COMPARE(scene.tiles(), "100");
         tb.backend->setMaintenance(false);
+    }
+
+    // G167: nor does Cmd+Shift+T leave a closed album closed for that, unless it was deleted.
+    void closedAlbumReopensWithoutItsSidebarRow()
+    {
+        Scene scene;
+        scene.createWorkspace("Main", false);
+        const QString album = svc::createAlbum(svc::be(scene.tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        const auto reopen = [&](const QString &id) {
+            scene.go("favorites", {});
+            QMetaObject::invokeMethod(scene.root.get(), "reopen", Q_ARG(QVariant, id));
+        };
+        const auto route = [&] { return scene.root->property("route").toString(); };
+        scene.tb.backend->setMaintenance(true);
+        reopen(album);
+        QTRY_COMPARE(route(), "album " + album);
+        scene.tb.backend->setMaintenance(false);
+        reopen("deleted");
+        QTest::qWait(200);
+        QCOMPARE(route(), "favorites ");
+    }
+
+    // G167: an album that is gone is not opened.
+    void deletedAlbumDoesNotOpen()
+    {
+        TestBackend tb;
+        const QString album = svc::createAlbum(svc::be(tb), QJsonObject{{"name", "Cats"}})
+                                  .data.toObject().value("id").toString();
+        PagesScene scene(tb, "albums");
+        QTRY_VERIFY(scene.page() && scene.page()->property("albums").toList().size() == 1);
+        tb.backend->db().runBlocking([](QSqlDatabase &db) { // the page does not hear of it
+            QSqlQuery q(db);
+            QVERIFY(q.exec("delete from albums"));
+        });
+        QVERIFY(QMetaObject::invokeMethod(scene.page(), "clickCard", Q_ARG(QVariant, album),
+                                          Q_ARG(QVariant, 0)));
+        QTRY_COMPARE(scene.toast(), "Album could not be opened");
+        QCOMPARE(scene.route(), "albums");
     }
 
     // G100: a chosen cover image stays on the cover after its post was removed and its original

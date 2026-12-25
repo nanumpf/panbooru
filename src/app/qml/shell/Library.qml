@@ -74,9 +74,10 @@ QtObject {
         return (albumSidebar.temporary || []).indexOf(id) >= 0;
     }
 
-    /** Mark an album open (temporary entry unless pinned). cb(ok) */
+    /** Mark an album open (temporary entry unless pinned). cb(exists): false only for an album that
+        is gone. One whose entry could not be stored (a full disk, a backup) opens all the same. */
     function openAlbum(id, cb) {
-        AlbumsController.open(id, function (r) { if (cb) cb(r.ok); });
+        AlbumsController.open(id, function (r) { if (cb) cb(r.ok || r.code !== "NOT_FOUND"); });
     }
 
     /** Close a temporary album's sidebar entry. cb(ok) */
@@ -106,8 +107,9 @@ QtObject {
         RemovalsController.refresh(function (id) { if (cb) cb(id); });
     }
 
-    function undoRemoval(cb) {
-        const id = removalId;
+    /** Undo `removal`, or the last one without it. cb(ok) */
+    function undoRemoval(cb, removal) {
+        const id = removal || removalId;
         if (!id) { if (cb) cb(false); return; }
         // A removal that is still going has its import's id and ends with the undo.
         jobs.noteImportEnded(id);
@@ -124,11 +126,14 @@ QtObject {
         });
     }
 
-    /** Offer Undo on a toast after a removal (id from the removal response or RemovalsController). */
+    /** Offer Undo of the removal `id` (from RemovalsController) on a toast. It is about that one only:
+        once a newer removal replaced it, it says that it can no longer be undone. Without an id
+        there is nothing to undo, only the message. */
     function offerUndo(message, id) {
         if (id) RemovalsController.note(id);
         Toasts.show(message, { id: "removal", duration: 8000,
-                               action: { label: qsTr("Undo"), run: function () { root.undoRemoval(); } } });
+                               action: id ? { label: qsTr("Undo"),
+                                              run: function () { root.undoRemoval(null, id); } } : null });
     }
 
     // ---- background tasks ----

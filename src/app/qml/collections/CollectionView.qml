@@ -268,9 +268,10 @@ FocusScope {
     }
 
     function offerUndo(count) {
-        RemovalsController.refresh(function () {
+        RemovalsController.refresh(function (removal) {
             Library.offerUndo(count === 0 ? qsTr("Removed from Favorites")
-                              : count === 1 ? qsTr("Removed 1 image") : qsTr("Removed %1 images").arg(count));
+                              : count === 1 ? qsTr("Removed 1 image") : qsTr("Removed %1 images").arg(count),
+                              removal);
         });
     }
 
