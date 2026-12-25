@@ -168,6 +168,7 @@ void CollectionImportService::start()
     }
     // Rows a crash left leased are ours to take again: nothing else holds them.
     backend().db().runBlocking([](QSqlDatabase &db) {
+        restartChangedWalks(db);
         recoverLeased(db);
         dropEntries(db);
     });
