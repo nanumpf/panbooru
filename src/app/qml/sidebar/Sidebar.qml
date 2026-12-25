@@ -441,7 +441,7 @@ Item {
             id: albumHeader
             Layout.fillWidth: true
             Layout.preferredHeight: 22
-            Layout.topMargin: 8
+            Layout.topMargin: 5   // its capitals as far under the views as from the left edge
             readonly property bool folded: Prefs.albumsFolded
             readonly property bool lit: headerHover.hovered || visualFocus
             activeFocusOnTab: true
