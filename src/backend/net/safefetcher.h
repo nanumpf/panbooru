@@ -25,8 +25,8 @@ struct FetchResult {
     QString errorCode;    ///< POLICY_REJECTED, NETWORK, TIMEOUT, RATE_LIMITED, HTTP_<n>, ABORTED, NO_RANGES.
     qint64 retryAfterMs = 0; ///< From Retry-After on 429/503, else 0.
     /// Nothing was sent: the host's name could not be looked up or no connection was made (offline,
-    /// a server that is down or doesn't answer the connection attempt). `errorCode` is as before,
-    /// POLICY_REJECTED for a failed lookup.
+    /// a server that is down or doesn't answer the connection attempt). `errorCode` is NETWORK or
+    /// TIMEOUT.
     bool hostUnreached = false;
     bool ok() const { return error.isEmpty() && status >= 200 && status < 300; }
 };
