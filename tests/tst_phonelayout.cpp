@@ -222,6 +222,7 @@ constexpr const char *kApp = R"(
         list.t = v;
         taskPop.openAt(window.contentItem, 100, 100);
     }
+    function setAndroid(on) { Shell.android = on; }
     function pick() { picker.openFor(corner, [{ remoteId: "1", tags: [], width: 10, height: 10 }], {}); }
     /// The picker for library item `id` (post 1), with quick add for the view, as Explore opens it.
     function pickItem(id) {
@@ -995,6 +996,7 @@ private slots:
 
     // G78: Android's Back closes an open menu or dialog first, also with the phone held sideways,
     // where the window is wide enough for the desktop layout.
+    // (Not on the desktop: nothing changes there.)
     void backClosesTheTopLayerSideways_data()
     {
         QTest::addColumn<QSize>("size");
@@ -1009,6 +1011,7 @@ private slots:
         QFETCH(QSize, size);
         QFETCH(bool, dialog);
         AppScene scene(size);
+        scene.call("setAndroid", true);
         const auto made = runOn(*scene.backend().backend,
                                 &panbooru::backend::AlbumService::createAlbum, QString("Cats"));
         QVERIFY2(made.ok, qPrintable(made.message));
