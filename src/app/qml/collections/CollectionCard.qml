@@ -39,8 +39,9 @@ Item {
     Accessible.onPressAction: root.activated(0)
     Accessible.name: title + ", " + subtitle + (safeBadge ? ", " + qsTr("shown in safe mode") : "")
     activeFocusOnTab: true
-    Keys.onReturnPressed: root.activated(0)
-    Keys.onEnterPressed: root.activated(0)
+    // Not the Enter that ends a rename: the name field passes it on.
+    Keys.onReturnPressed: if (root.activeFocus) root.activated(0)
+    Keys.onEnterPressed: if (root.activeFocus) root.activated(0)
     Keys.onSpacePressed: root.activated(0)
 
     Rectangle {

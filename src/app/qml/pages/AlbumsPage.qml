@@ -39,8 +39,21 @@ Item {
         return items;
     }
 
+    /// A change came in while a name was being typed: loaded once that ends.
+    property bool reloadHeld: false
+    onRenameIdChanged: {
+        if (renameId === "" && reloadHeld) {
+            reloadHeld = false;
+            load();
+        }
+    }
     function load() {
         AlbumsController.loadPage(function (r) {
+            if (!page) return; // left before the reply came
+            if (page.renameId !== "") { // new cards would end the rename
+                page.reloadHeld = true;
+                return;
+            }
             if (!r.ok) {
                 page.errorText = r.message || qsTr("Albums could not be loaded");
                 page.loaded = true;
